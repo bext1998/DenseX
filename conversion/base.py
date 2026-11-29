@@ -756,7 +756,7 @@ class ModelBase:
             r"|ffn_gate|ffn_up|ffn_down"
             r"|ffn_gate_exps|ffn_up_exps|ffn_down_exps|ffn_gate_up_exps"
             r"|ffn_gate_shexp|ffn_up_shexp|ffn_down_shexp"
-            r"|ssm_out"
+            r"|ssm_out|ssm_alpha|ssm_beta"
             r")\.weight"
         )
         weight_names: list[str] = []
