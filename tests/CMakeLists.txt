@@ -337,6 +337,18 @@ if (NOT GGML_SCHED_NO_REALLOC)
   llama_build_and_test(test-opt.cpp LINK ggml)
 endif()
 llama_build(test-backend-ops.cpp LINK ggml)
+llama_build(test-hplq-g1.cpp LINK ggml)
+if (GGML_CUDA)
+    enable_language(CUDA)
+    find_package(CUDAToolkit REQUIRED)
+    target_sources(test-hplq-g1 PRIVATE test-hplq-g1-cuda.cu)
+    target_compile_definitions(test-hplq-g1 PRIVATE HPLQ_TEST_CUDA)
+    target_include_directories(test-hplq-g1 PRIVATE
+        ${PROJECT_SOURCE_DIR}/ggml/src
+        ${PROJECT_SOURCE_DIR}/ggml/src/ggml-cuda)
+    target_link_libraries(test-hplq-g1 PRIVATE ggml-cuda CUDA::cudart)
+    set_target_properties(test-hplq-g1 PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
+endif()
 
 llama_build_and_test(test-gdn-deferred.cpp)
 

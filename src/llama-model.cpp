@@ -1892,7 +1892,7 @@ void llama_model_base::load_hparams_hadamard(llama_model_loader & ml) {
                 "ffn_gate", "ffn_up", "ffn_down",
                 "ffn_gate_exps", "ffn_up_exps", "ffn_down_exps", "ffn_gate_up_exps",
                 "ffn_gate_shexp", "ffn_up_shexp", "ffn_down_shexp",
-                "ssm_out",
+                "ssm_out", "ssm_alpha", "ssm_beta",
             };
             if (name == "output.weight") {
                 return true; // the output head is built through build_lora_mm in every arch

@@ -2,6 +2,7 @@
 
 #include "ggml-cpu.h"
 #include "ggml-impl.h"
+#include "ggml-quants.h"
 #include "binary-ops.h"
 #include "simd-gemm.h"
 #include "ggml.h"
@@ -523,6 +524,38 @@ static void ggml_compute_forward_dup_from_q(
     }
 }
 
+// DenseX: convert one HPLQ block locally, then follow the destination view strides.
+template<typename dst_t>
+static void ggml_compute_forward_dup_hplq(
+        const ggml_compute_params * params,
+        ggml_tensor * dst) {
+    const ggml_tensor * src = dst->src[0];
+    const ggml_to_float_t to_float = ggml_get_type_traits(src->type)->to_float;
+    const int64_t blocks = ggml_nelements(src) / QK_HPLQ_G1;
+    float values[QK_HPLQ_G1];
+
+    for (int64_t block = params->ith; block < blocks; block += params->nth) {
+        const int64_t first = block * QK_HPLQ_G1;
+        const int64_t i0 = first % src->ne[0];
+        const int64_t i1 = first / src->ne[0] % src->ne[1];
+        const int64_t i2 = first / (src->ne[0]*src->ne[1]) % src->ne[2];
+        const int64_t i3 = first / (src->ne[0]*src->ne[1]*src->ne[2]);
+        const char * src_ptr = (const char *) src->data + i0/QK_HPLQ_G1*src->nb[0] +
+            i1*src->nb[1] + i2*src->nb[2] + i3*src->nb[3];
+        to_float(src_ptr, values, QK_HPLQ_G1);
+
+        for (int j = 0; j < QK_HPLQ_G1; ++j) {
+            const int64_t index = first + j;
+            const int64_t d0 = index % dst->ne[0];
+            const int64_t d1 = index / dst->ne[0] % dst->ne[1];
+            const int64_t d2 = index / (dst->ne[0]*dst->ne[1]) % dst->ne[2];
+            const int64_t d3 = index / (dst->ne[0]*dst->ne[1]*dst->ne[2]);
+            char * dst_ptr = (char *) dst->data + d0*dst->nb[0] + d1*dst->nb[1] + d2*dst->nb[2] + d3*dst->nb[3];
+            *(dst_t *) dst_ptr = type_conversion_table<dst_t>::from_f32(values[j]);
+        }
+    }
+}
+
 void ggml_compute_forward_dup(
         const ggml_compute_params * params,
         ggml_tensor * dst) {
@@ -556,6 +589,17 @@ void ggml_compute_forward_dup(
                 else if (dst->type == GGML_TYPE_F32)  ggml_compute_forward_dup_flt<float, float      >(params, dst);
                 else if (dst->type == GGML_TYPE_I32)  ggml_compute_forward_dup_flt<float, int32_t    >(params, dst);
                 else ggml_compute_forward_dup_to_q<float>(params, dst);
+            } break;
+        case GGML_TYPE_HPLQ_G1_2:
+        case GGML_TYPE_HPLQ_G1_3:
+        case GGML_TYPE_HPLQ_G1_4:
+        case GGML_TYPE_HPLQ_G1_5:
+        case GGML_TYPE_HPLQ_G1_6:
+            {
+                /**/ if (dst->type == GGML_TYPE_F32)  ggml_compute_forward_dup_from_q(params, dst);
+                else if (dst->type == GGML_TYPE_F16)  ggml_compute_forward_dup_hplq<ggml_fp16_t>(params, dst);
+                else if (dst->type == GGML_TYPE_BF16) ggml_compute_forward_dup_hplq<ggml_bf16_t>(params, dst);
+                else GGML_ABORT("densex: unsupported HPLQ copy destination");
             } break;
         case GGML_TYPE_I32:
             {
@@ -666,6 +710,11 @@ void ggml_compute_forward_add(
             } break;
         case GGML_TYPE_Q1_0:
         case GGML_TYPE_Q2_0:
+        case GGML_TYPE_HPLQ_G1_2:
+        case GGML_TYPE_HPLQ_G1_3:
+        case GGML_TYPE_HPLQ_G1_4:
+        case GGML_TYPE_HPLQ_G1_5:
+        case GGML_TYPE_HPLQ_G1_6:
         case GGML_TYPE_Q4_0:
         case GGML_TYPE_Q4_1:
         case GGML_TYPE_Q5_0:
@@ -1117,6 +1166,11 @@ void ggml_compute_forward_add1(
             } break;
         case GGML_TYPE_Q1_0:
         case GGML_TYPE_Q2_0:
+        case GGML_TYPE_HPLQ_G1_2:
+        case GGML_TYPE_HPLQ_G1_3:
+        case GGML_TYPE_HPLQ_G1_4:
+        case GGML_TYPE_HPLQ_G1_5:
+        case GGML_TYPE_HPLQ_G1_6:
         case GGML_TYPE_Q4_0:
         case GGML_TYPE_Q4_1:
         case GGML_TYPE_Q5_0:
@@ -1248,6 +1302,11 @@ void ggml_compute_forward_acc(
         case GGML_TYPE_BF16:
         case GGML_TYPE_Q1_0:
         case GGML_TYPE_Q2_0:
+        case GGML_TYPE_HPLQ_G1_2:
+        case GGML_TYPE_HPLQ_G1_3:
+        case GGML_TYPE_HPLQ_G1_4:
+        case GGML_TYPE_HPLQ_G1_5:
+        case GGML_TYPE_HPLQ_G1_6:
         case GGML_TYPE_Q4_0:
         case GGML_TYPE_Q4_1:
         case GGML_TYPE_Q5_0:
@@ -4905,6 +4964,11 @@ void ggml_compute_forward_out_prod(
     switch (src0->type) {
         case GGML_TYPE_Q1_0:
         case GGML_TYPE_Q2_0:
+        case GGML_TYPE_HPLQ_G1_2:
+        case GGML_TYPE_HPLQ_G1_3:
+        case GGML_TYPE_HPLQ_G1_4:
+        case GGML_TYPE_HPLQ_G1_5:
+        case GGML_TYPE_HPLQ_G1_6:
         case GGML_TYPE_Q4_0:
         case GGML_TYPE_Q4_1:
         case GGML_TYPE_Q5_0:
@@ -5223,6 +5287,11 @@ void ggml_compute_forward_set(
         case GGML_TYPE_BF16:
         case GGML_TYPE_Q1_0:
         case GGML_TYPE_Q2_0:
+        case GGML_TYPE_HPLQ_G1_2:
+        case GGML_TYPE_HPLQ_G1_3:
+        case GGML_TYPE_HPLQ_G1_4:
+        case GGML_TYPE_HPLQ_G1_5:
+        case GGML_TYPE_HPLQ_G1_6:
         case GGML_TYPE_Q4_0:
         case GGML_TYPE_Q4_1:
         case GGML_TYPE_Q5_0:
@@ -5448,6 +5517,11 @@ void ggml_compute_forward_get_rows(
     switch (src0->type) {
         case GGML_TYPE_Q1_0:
         case GGML_TYPE_Q2_0:
+        case GGML_TYPE_HPLQ_G1_2:
+        case GGML_TYPE_HPLQ_G1_3:
+        case GGML_TYPE_HPLQ_G1_4:
+        case GGML_TYPE_HPLQ_G1_5:
+        case GGML_TYPE_HPLQ_G1_6:
         case GGML_TYPE_Q4_0:
         case GGML_TYPE_Q4_1:
         case GGML_TYPE_Q5_0:
@@ -6208,6 +6282,11 @@ void ggml_compute_forward_clamp(
         case GGML_TYPE_BF16:
         case GGML_TYPE_Q1_0:
         case GGML_TYPE_Q2_0:
+        case GGML_TYPE_HPLQ_G1_2:
+        case GGML_TYPE_HPLQ_G1_3:
+        case GGML_TYPE_HPLQ_G1_4:
+        case GGML_TYPE_HPLQ_G1_5:
+        case GGML_TYPE_HPLQ_G1_6:
         case GGML_TYPE_Q4_0:
         case GGML_TYPE_Q4_1:
         case GGML_TYPE_Q5_0:

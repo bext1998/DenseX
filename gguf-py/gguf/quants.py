@@ -202,6 +202,91 @@ class __Quant(ABC):
             return cls.__dequantize_array(tensor)
 
 
+def _hplq_pack_plane(values: np.ndarray, bits: int) -> np.ndarray:
+    if bits == 4:
+        chunks = values.reshape((-1, 4, 2, 16))
+        return (chunks[:, :, 0] | (chunks[:, :, 1] << 4)).reshape((-1, 64))
+    stripes = 8 // bits
+    words = values.reshape((-1, 4, 32 // (4 * stripes), stripes, 4))
+    shifts = np.arange(stripes, dtype=np.uint8).reshape((1, 1, 1, stripes, 1)) * bits
+    return np.bitwise_or.reduce(words << shifts, axis=-2).reshape((values.shape[0], 16 * bits))
+
+
+def _hplq_unpack_plane(plane: np.ndarray, bits: int) -> np.ndarray:
+    if bits == 4:
+        chunks = plane.reshape((-1, 4, 1, 16))
+        return ((chunks >> np.array([0, 4], dtype=np.uint8).reshape((1, 1, 2, 1))) & 15).reshape((-1, 128))
+    stripes = 8 // bits
+    words = plane.reshape((-1, 4, 32 // (4 * stripes), 1, 4))
+    shifts = np.arange(stripes, dtype=np.uint8).reshape((1, 1, 1, stripes, 1)) * bits
+    return ((words >> shifts) & ((1 << bits) - 1)).reshape((-1, 128))
+
+
+def pack_hplq_g1(q: np.ndarray, scales: np.ndarray, bits: int) -> np.ndarray:
+    """DenseX：將研究端整數格點與每 128 個權重的 FP16 scale 打包，不重新量化。"""
+    if bits not in (2, 3, 4, 5, 6):
+        raise ValueError(f"hplq: unsupported bit width {bits}")
+    q = np.asarray(q)
+    scales = np.asarray(scales)
+    if q.shape[-1] % 128 or scales.shape != (*q.shape[:-1], q.shape[-1] // 128):
+        raise ValueError("hplq: codes and scales must have matching 128-element groups")
+    limit = 1 << (bits - 1)
+    if not np.issubdtype(q.dtype, np.integer) or np.any(q < -limit) or np.any(q >= limit):
+        raise ValueError(f"hplq: codes must be integers in [{-limit}, {limit - 1}]")
+    d = scales.astype("<f2")
+    if np.any(~np.isfinite(d)) or np.any(d < 0):
+        raise ValueError("hplq: scales must be finite nonnegative FP16 values")
+    u = (q.reshape((-1, 128)).astype(np.int16) + limit).astype(np.uint8)
+    low_bits = 2 if bits <= 3 else 4
+    planes = [d.reshape((-1, 1)).view(np.uint8), _hplq_pack_plane(u & ((1 << low_bits) - 1), low_bits)]
+    if bits > low_bits:
+        planes.append(_hplq_pack_plane(u >> low_bits, bits - low_bits))
+    return np.concatenate(planes, axis=-1).reshape((*q.shape[:-1], q.shape[-1] // 128 * (2 + 16 * bits)))
+
+
+class _HPLQG1:
+    bits: int
+
+    @classmethod
+    def quantize_blocks(cls, blocks: np.ndarray) -> np.ndarray:
+        # DenseX：僅供參考測試；正式模型使用離線 MQK 求得的 q 與 scale。
+        limit = 1 << (cls.bits - 1)
+        d = (np.max(np.abs(blocks), axis=-1, keepdims=True) / (limit - 0.5)).astype(np.float16).astype(np.float32)
+        ratio = np.divide(blocks, d, out=np.zeros_like(blocks), where=d != 0)
+        q = np.clip(np.floor(ratio), -limit, limit - 1).astype(np.int8)
+        return pack_hplq_g1(q, d, cls.bits)
+
+    @classmethod
+    def dequantize_blocks(cls, blocks: np.ndarray) -> np.ndarray:
+        d = blocks[:, :2].copy().view("<f2").astype(np.float32)
+        low_bits = 2 if cls.bits <= 3 else 4
+        split = 2 + 16 * low_bits
+        u = _hplq_unpack_plane(blocks[:, 2:split], low_bits)
+        if cls.bits > low_bits:
+            u |= _hplq_unpack_plane(blocks[:, split:], cls.bits - low_bits) << low_bits
+        return (u.astype(np.float32) - ((1 << (cls.bits - 1)) - 0.5)) * d
+
+
+class HPLQ_G1_2(_HPLQG1, __Quant, qtype=GGMLQuantizationType.HPLQ_G1_2):
+    bits = 2
+
+
+class HPLQ_G1_3(_HPLQG1, __Quant, qtype=GGMLQuantizationType.HPLQ_G1_3):
+    bits = 3
+
+
+class HPLQ_G1_4(_HPLQG1, __Quant, qtype=GGMLQuantizationType.HPLQ_G1_4):
+    bits = 4
+
+
+class HPLQ_G1_5(_HPLQG1, __Quant, qtype=GGMLQuantizationType.HPLQ_G1_5):
+    bits = 5
+
+
+class HPLQ_G1_6(_HPLQG1, __Quant, qtype=GGMLQuantizationType.HPLQ_G1_6):
+    bits = 6
+
+
 class BF16(__Quant, qtype=GGMLQuantizationType.BF16):
     @classmethod
     # same as ggml_compute_fp32_to_bf16 in ggml-impl.h

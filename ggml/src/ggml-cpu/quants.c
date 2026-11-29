@@ -22,6 +22,97 @@
 
 #define UNUSED GGML_UNUSED
 
+void quantize_row_hplq_g1_2(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
+    quantize_row_hplq_g1_2_ref(x, y, k);
+}
+
+void quantize_row_hplq_g1_3(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
+    quantize_row_hplq_g1_3_ref(x, y, k);
+}
+
+void quantize_row_hplq_g1_4(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
+    quantize_row_hplq_g1_4_ref(x, y, k);
+}
+
+void quantize_row_hplq_g1_5(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
+    quantize_row_hplq_g1_5_ref(x, y, k);
+}
+
+void quantize_row_hplq_g1_6(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
+    quantize_row_hplq_g1_6_ref(x, y, k);
+}
+
+// DenseX scalar reference uses the same Q8_1 scale and bias correction as CUDA.
+static void ggml_vec_dot_hplq_g1_q8_1(int n, float * s, const void * vx, const void * vy, int bits) {
+    assert(n % QK_HPLQ_G1 == 0);
+    const size_t block_size = sizeof(ggml_half) + 16*bits;
+    const float bias = (1 << (bits - 1)) - 0.5f;
+    const uint8_t * x = vx;
+    const block_q8_1 * y = vy;
+    float sum = 0.0f;
+
+    for (int i = 0; i < n / QK_HPLQ_G1; ++i) {
+        ggml_half dh;
+        memcpy(&dh, x, sizeof(dh));
+        const float d = GGML_CPU_FP16_TO_FP32(dh);
+        for (int c = 0; c < QK_HPLQ_G1 / QK8_1; ++c) {
+            const block_q8_1 * yc = &y[i*4 + c];
+            int sumi = 0;
+            for (int k = 0; k < QK8_1; ++k) {
+                sumi += ggml_hplq_g1_get_code(x + sizeof(dh), bits, c*32 + k) * yc->qs[k];
+            }
+            sum += d * (GGML_CPU_FP16_TO_FP32(yc->d) * sumi - bias * GGML_CPU_FP16_TO_FP32(yc->s));
+        }
+        x += block_size;
+    }
+    *s = sum;
+}
+
+void ggml_vec_dot_hplq_g1_2_q8_1_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+    assert(nrc == 1);
+    UNUSED(bs);
+    UNUSED(bx);
+    UNUSED(by);
+    UNUSED(nrc);
+    ggml_vec_dot_hplq_g1_q8_1(n, s, vx, vy, 2);
+}
+
+void ggml_vec_dot_hplq_g1_3_q8_1_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+    assert(nrc == 1);
+    UNUSED(bs);
+    UNUSED(bx);
+    UNUSED(by);
+    UNUSED(nrc);
+    ggml_vec_dot_hplq_g1_q8_1(n, s, vx, vy, 3);
+}
+
+void ggml_vec_dot_hplq_g1_4_q8_1_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+    assert(nrc == 1);
+    UNUSED(bs);
+    UNUSED(bx);
+    UNUSED(by);
+    UNUSED(nrc);
+    ggml_vec_dot_hplq_g1_q8_1(n, s, vx, vy, 4);
+}
+
+void ggml_vec_dot_hplq_g1_5_q8_1_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+    assert(nrc == 1);
+    UNUSED(bs);
+    UNUSED(bx);
+    UNUSED(by);
+    UNUSED(nrc);
+    ggml_vec_dot_hplq_g1_q8_1(n, s, vx, vy, 5);
+}
+
+void ggml_vec_dot_hplq_g1_6_q8_1_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+    assert(nrc == 1);
+    UNUSED(bs);
+    UNUSED(bx);
+    UNUSED(by);
+    UNUSED(nrc);
+    ggml_vec_dot_hplq_g1_q8_1(n, s, vx, vy, 6);
+}
+
 void quantize_row_q1_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
     quantize_row_q1_0_ref(x, y, k);
 }

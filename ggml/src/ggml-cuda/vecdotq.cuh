@@ -15,15 +15,6 @@ static __device__ __forceinline__ int get_int_b1(const void * x, const int & i32
     return x32;
 }
 
-static __device__ __forceinline__ int get_int_b2(const void * x, const int & i32) {
-    const uint16_t * x16 = (const uint16_t *) x; // assume at least 2 byte alignment
-
-    int x32  = x16[2*i32 + 0] <<  0;
-    x32     |= x16[2*i32 + 1] << 16;
-
-    return x32;
-}
-
 static __device__ __forceinline__ int get_int_b4(const void * x, const int & i32) {
     return ((const int *) x)[i32]; // assume at least 4 byte alignment
 }
@@ -74,6 +65,55 @@ static __device__ __forceinline__ uint32_t unpack_ksigns(const uint8_t v) {
 
 #define VDR_Q2_0_Q8_1_MMVQ 1  // Process one 32-element chunk at a time for parallelism
 #define VDR_Q2_0_Q8_1_MMQ  2  // Q2_0 group 64: 128 bits (4 ints) per block, 2 32-element chunks
+
+#define VDR_HPLQ_G1_2_Q8_1_MMVQ 1
+#define VDR_HPLQ_G1_3_Q8_1_MMVQ 1
+#define VDR_HPLQ_G1_4_Q8_1_MMVQ 1
+#define VDR_HPLQ_G1_5_Q8_1_MMVQ 1
+#define VDR_HPLQ_G1_6_Q8_1_MMVQ 1
+
+template <int bits, typename block_t>
+static __device__ __forceinline__ float vec_dot_hplq_g1_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    const block_t * x = (const block_t *) vbq + kbx;
+    const block_q8_1 * y = bq8_1 + iqs;
+    int sumi = 0;
+#pragma unroll
+    for (int group = 0; group < 8; ++group) {
+        const int u = hplq_g1_get_int<bits>(x, iqs, group);
+        sumi = ggml_cuda_dp4a(u, get_int_b4(y->qs, group), sumi);
+    }
+
+    const float d = __half2float(x->d);
+    const float2 ds = __half22float2(y->ds);
+    constexpr float bias = (1 << (bits - 1)) - 0.5f;
+    return d * (ds.x * sumi - bias * ds.y);
+}
+
+static __device__ __forceinline__ float vec_dot_hplq_g1_2_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    return vec_dot_hplq_g1_q8_1<2, block_hplq_g1_2>(vbq, bq8_1, kbx, iqs);
+}
+
+static __device__ __forceinline__ float vec_dot_hplq_g1_3_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    return vec_dot_hplq_g1_q8_1<3, block_hplq_g1_3>(vbq, bq8_1, kbx, iqs);
+}
+
+static __device__ __forceinline__ float vec_dot_hplq_g1_4_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    return vec_dot_hplq_g1_q8_1<4, block_hplq_g1_4>(vbq, bq8_1, kbx, iqs);
+}
+
+static __device__ __forceinline__ float vec_dot_hplq_g1_5_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    return vec_dot_hplq_g1_q8_1<5, block_hplq_g1_5>(vbq, bq8_1, kbx, iqs);
+}
+
+static __device__ __forceinline__ float vec_dot_hplq_g1_6_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    return vec_dot_hplq_g1_q8_1<6, block_hplq_g1_6>(vbq, bq8_1, kbx, iqs);
+}
 
 #define VDR_Q4_0_Q8_1_MMVQ 2
 #define VDR_Q4_0_Q8_1_MMQ  4

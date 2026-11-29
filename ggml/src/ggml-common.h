@@ -63,6 +63,9 @@ typedef half2 ggml_half2;
 #define QI2_0 (QK2_0 / 32)
 #define QR2_0 1
 
+#define QI_HPLQ_G1 (QK_HPLQ_G1 / 32)
+#define QR_HPLQ_G1 1
+
 
 #define QI4_0 (QK4_0 / (4 * QR4_0))
 #define QR4_0 2
@@ -154,6 +157,42 @@ typedef struct {
     uint8_t qs[QK2_0 / 4];   // 2 bits per element
 } block_q2_0;
 static_assert(sizeof(block_q2_0) == sizeof(ggml_half) + QK2_0 / 4, "wrong q2_0 block size/padding");
+
+// DenseX HPLQ G1: four 32-element chunks share one FP16 scale.
+#define QK_HPLQ_G1 128
+
+typedef struct {
+    ggml_half d;
+    uint8_t qs[QK_HPLQ_G1 / 4];
+} block_hplq_g1_2;
+static_assert(sizeof(block_hplq_g1_2) == sizeof(ggml_half) + 32, "wrong hplq_g1_2 block size/padding");
+
+typedef struct {
+    ggml_half d;
+    uint8_t ql[QK_HPLQ_G1 / 4];
+    uint8_t qh[QK_HPLQ_G1 / 8];
+} block_hplq_g1_3;
+static_assert(sizeof(block_hplq_g1_3) == sizeof(ggml_half) + 48, "wrong hplq_g1_3 block size/padding");
+
+typedef struct {
+    ggml_half d;
+    uint8_t qs[QK_HPLQ_G1 / 2];
+} block_hplq_g1_4;
+static_assert(sizeof(block_hplq_g1_4) == sizeof(ggml_half) + 64, "wrong hplq_g1_4 block size/padding");
+
+typedef struct {
+    ggml_half d;
+    uint8_t ql[QK_HPLQ_G1 / 2];
+    uint8_t qh[QK_HPLQ_G1 / 8];
+} block_hplq_g1_5;
+static_assert(sizeof(block_hplq_g1_5) == sizeof(ggml_half) + 80, "wrong hplq_g1_5 block size/padding");
+
+typedef struct {
+    ggml_half d;
+    uint8_t ql[QK_HPLQ_G1 / 2];
+    uint8_t qh[QK_HPLQ_G1 / 4];
+} block_hplq_g1_6;
+static_assert(sizeof(block_hplq_g1_6) == sizeof(ggml_half) + 96, "wrong hplq_g1_6 block size/padding");
 
 #define QK4_0 32
 typedef struct {

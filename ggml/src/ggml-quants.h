@@ -13,7 +13,30 @@ extern "C" {
 
 // NOTE: these functions are defined as GGML_API because they used by the CPU backend
 
+// DenseX split planes keep each 32-element chunk aligned with Q8_1.
+static inline uint8_t ggml_hplq_g1_get_code(const uint8_t * qs, int bits, int j) {
+    const int c = j / 32;
+    const int k = j % 32;
+    const int low_bits = bits <= 3 ? 2 : 4;
+    const int low_index = low_bits == 2 ? 8*c + 4*(k/16) + k%4 : 16*c + k%16;
+    const int low_shift = low_bits == 2 ? 2*((k%16)/4) : 4*(k/16);
+    int u = (qs[low_index] >> low_shift) & ((1 << low_bits) - 1);
+    if (bits != low_bits) {
+        const uint8_t * qh = qs + QK_HPLQ_G1*low_bits/8;
+        const int high_bits = bits - low_bits;
+        const int high_index = high_bits == 1 ? 4*c + k%4 : 8*c + 4*(k/16) + k%4;
+        const int high_shift = high_bits == 1 ? k/4 : 2*((k%16)/4);
+        u |= ((qh[high_index] >> high_shift) & ((1 << high_bits) - 1)) << low_bits;
+    }
+    return (uint8_t) u;
+}
+
 // Quantization
+GGML_API void quantize_row_hplq_g1_2_ref(const float * GGML_RESTRICT x, block_hplq_g1_2 * GGML_RESTRICT y, int64_t k);
+GGML_API void quantize_row_hplq_g1_3_ref(const float * GGML_RESTRICT x, block_hplq_g1_3 * GGML_RESTRICT y, int64_t k);
+GGML_API void quantize_row_hplq_g1_4_ref(const float * GGML_RESTRICT x, block_hplq_g1_4 * GGML_RESTRICT y, int64_t k);
+GGML_API void quantize_row_hplq_g1_5_ref(const float * GGML_RESTRICT x, block_hplq_g1_5 * GGML_RESTRICT y, int64_t k);
+GGML_API void quantize_row_hplq_g1_6_ref(const float * GGML_RESTRICT x, block_hplq_g1_6 * GGML_RESTRICT y, int64_t k);
 GGML_API void quantize_row_q1_0_ref(const float * GGML_RESTRICT x, block_q1_0 * GGML_RESTRICT y, int64_t k);
 GGML_API void quantize_row_q2_0_ref(const float * GGML_RESTRICT x, block_q2_0 * GGML_RESTRICT y, int64_t k);
 GGML_API void quantize_row_q4_0_ref(const float * GGML_RESTRICT x, block_q4_0 * GGML_RESTRICT y, int64_t k);
@@ -43,6 +66,11 @@ GGML_API void quantize_row_iq3_s_ref  (const float * GGML_RESTRICT x, block_iq3_
 GGML_API void quantize_row_iq2_s_ref  (const float * GGML_RESTRICT x, block_iq2_s   * GGML_RESTRICT y, int64_t k);
 
 // Dequantization
+GGML_API void dequantize_row_hplq_g1_2(const block_hplq_g1_2 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+GGML_API void dequantize_row_hplq_g1_3(const block_hplq_g1_3 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+GGML_API void dequantize_row_hplq_g1_4(const block_hplq_g1_4 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+GGML_API void dequantize_row_hplq_g1_5(const block_hplq_g1_5 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+GGML_API void dequantize_row_hplq_g1_6(const block_hplq_g1_6 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
 GGML_API void dequantize_row_q1_0(const block_q1_0 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
 GGML_API void dequantize_row_q2_0(const block_q2_0 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
 GGML_API void dequantize_row_q4_0(const block_q4_0 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
