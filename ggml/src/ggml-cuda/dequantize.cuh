@@ -1,6 +1,38 @@
 #include "common.cuh"
 #include "convert.cuh"
 
+template <int bits, typename block_t>
+static __device__ __forceinline__ void dequantize_hplq_g1(
+    const void * vx, const int64_t ib, const int iqs, float2 & v) {
+    const block_t * x = (const block_t *) vx + ib;
+    const int u = hplq_g1_get_int<bits>(x, iqs/32, (iqs%32)/4);
+    const int shift = 8*(iqs%4);
+    const float d = __half2float(x->d);
+    constexpr float bias = (1 << (bits - 1)) - 0.5f;
+    v.x = (((u >> shift) & 0xFF) - bias) * d;
+    v.y = (((u >> (shift + 8)) & 0xFF) - bias) * d;
+}
+
+static __device__ __forceinline__ void dequantize_hplq_g1_2(const void * vx, const int64_t ib, const int iqs, float2 & v) {
+    dequantize_hplq_g1<2, block_hplq_g1_2>(vx, ib, iqs, v);
+}
+
+static __device__ __forceinline__ void dequantize_hplq_g1_3(const void * vx, const int64_t ib, const int iqs, float2 & v) {
+    dequantize_hplq_g1<3, block_hplq_g1_3>(vx, ib, iqs, v);
+}
+
+static __device__ __forceinline__ void dequantize_hplq_g1_4(const void * vx, const int64_t ib, const int iqs, float2 & v) {
+    dequantize_hplq_g1<4, block_hplq_g1_4>(vx, ib, iqs, v);
+}
+
+static __device__ __forceinline__ void dequantize_hplq_g1_5(const void * vx, const int64_t ib, const int iqs, float2 & v) {
+    dequantize_hplq_g1<5, block_hplq_g1_5>(vx, ib, iqs, v);
+}
+
+static __device__ __forceinline__ void dequantize_hplq_g1_6(const void * vx, const int64_t ib, const int iqs, float2 & v) {
+    dequantize_hplq_g1<6, block_hplq_g1_6>(vx, ib, iqs, v);
+}
+
 static __device__ __forceinline__ void dequantize_q1_0(const void * vx, const int64_t ib, const int iqs, float2 & v){
     const block_q1_0 * x = (const block_q1_0 *) vx;
 

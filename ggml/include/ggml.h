@@ -430,7 +430,12 @@ extern "C" {
         GGML_TYPE_NVFP4   = 40, // NVFP4 (4 blocks, E4M3 scale)
         GGML_TYPE_Q1_0    = 41,
         GGML_TYPE_Q2_0    = 42,
-        GGML_TYPE_COUNT   = 43,
+        GGML_TYPE_HPLQ_G1_2 = 128,
+        GGML_TYPE_HPLQ_G1_3 = 129,
+        GGML_TYPE_HPLQ_G1_4 = 130,
+        GGML_TYPE_HPLQ_G1_5 = 131,
+        GGML_TYPE_HPLQ_G1_6 = 132,
+        GGML_TYPE_COUNT   = 133,
     };
 
     // [TAG_GGML_PREC]
@@ -486,6 +491,11 @@ extern "C" {
         GGML_FTYPE_MOSTLY_NVFP4   = 26, // except 1d tensors
         GGML_FTYPE_MOSTLY_Q1_0    = 27, // except 1d tensors
         GGML_FTYPE_MOSTLY_Q2_0    = 28, // except 1d tensors
+        GGML_FTYPE_MOSTLY_HPLQ_G1_2 = 128, // except 1d tensors
+        GGML_FTYPE_MOSTLY_HPLQ_G1_3 = 129, // except 1d tensors
+        GGML_FTYPE_MOSTLY_HPLQ_G1_4 = 130, // except 1d tensors
+        GGML_FTYPE_MOSTLY_HPLQ_G1_5 = 131, // except 1d tensors
+        GGML_FTYPE_MOSTLY_HPLQ_G1_6 = 132, // except 1d tensors
     };
 
     // available tensor operations:

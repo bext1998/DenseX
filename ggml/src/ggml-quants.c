@@ -36,6 +36,101 @@ static inline int best_index_int8(int n, const int8_t * val, float x) {
     return x - val[mu-1] < val[mu] - x ? mu-1 : mu;
 }
 
+// DenseX reference quantizer is for tests; production GPTQ runs offline in Python.
+static void quantize_row_hplq_g1_ref(const float * x, void * vy, int64_t k, int bits) {
+    assert(k % QK_HPLQ_G1 == 0);
+    const int half = 1 << (bits - 1);
+    const int low_bits = bits <= 3 ? 2 : 4;
+    const size_t block_size = sizeof(ggml_half) + 16*bits;
+    uint8_t * y = vy;
+
+    for (int64_t i = 0; i < k / QK_HPLQ_G1; ++i) {
+        float amax = 0.0f;
+        for (int j = 0; j < QK_HPLQ_G1; ++j) {
+            amax = MAX(amax, fabsf(x[i*QK_HPLQ_G1 + j]));
+        }
+        const ggml_half dh = GGML_FP32_TO_FP16(amax / (half - 0.5f));
+        const float d = GGML_FP16_TO_FP32(dh);
+        memcpy(y, &dh, sizeof(dh));
+        uint8_t * ql = y + sizeof(dh);
+        uint8_t * qh = ql + QK_HPLQ_G1*low_bits/8;
+        memset(ql, 0, block_size - sizeof(dh));
+
+        for (int j = 0; j < QK_HPLQ_G1; ++j) {
+            const int q = d != 0.0f ? (int) floorf(x[i*QK_HPLQ_G1 + j] / d) : 0;
+            const int u = MAX(-half, MIN(half - 1, q)) + half;
+            const int c = j / 32;
+            const int k = j % 32;
+            const int low_index = low_bits == 2 ? 8*c + 4*(k/16) + k%4 : 16*c + k%16;
+            const int low_shift = low_bits == 2 ? 2*((k%16)/4) : 4*(k/16);
+            ql[low_index] |= (u & ((1 << low_bits) - 1)) << low_shift;
+            if (bits != low_bits) {
+                const int high_bits = bits - low_bits;
+                const int high_index = high_bits == 1 ? 4*c + k%4 : 8*c + 4*(k/16) + k%4;
+                const int high_shift = high_bits == 1 ? k/4 : 2*((k%16)/4);
+                qh[high_index] |= (u >> low_bits) << high_shift;
+            }
+        }
+        y += block_size;
+    }
+}
+
+static void dequantize_row_hplq_g1(const void * vx, float * y, int64_t k, int bits) {
+    assert(k % QK_HPLQ_G1 == 0);
+    const size_t block_size = sizeof(ggml_half) + 16*bits;
+    const float bias = (1 << (bits - 1)) - 0.5f;
+    const uint8_t * x = vx;
+    for (int64_t i = 0; i < k / QK_HPLQ_G1; ++i) {
+        ggml_half dh;
+        memcpy(&dh, x, sizeof(dh));
+        const float d = GGML_FP16_TO_FP32(dh);
+        for (int j = 0; j < QK_HPLQ_G1; ++j) {
+            y[i*QK_HPLQ_G1 + j] = (ggml_hplq_g1_get_code(x + sizeof(dh), bits, j) - bias) * d;
+        }
+        x += block_size;
+    }
+}
+
+void quantize_row_hplq_g1_2_ref(const float * GGML_RESTRICT x, block_hplq_g1_2 * GGML_RESTRICT y, int64_t k) {
+    quantize_row_hplq_g1_ref(x, y, k, 2);
+}
+
+void dequantize_row_hplq_g1_2(const block_hplq_g1_2 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) {
+    dequantize_row_hplq_g1(x, y, k, 2);
+}
+
+void quantize_row_hplq_g1_3_ref(const float * GGML_RESTRICT x, block_hplq_g1_3 * GGML_RESTRICT y, int64_t k) {
+    quantize_row_hplq_g1_ref(x, y, k, 3);
+}
+
+void dequantize_row_hplq_g1_3(const block_hplq_g1_3 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) {
+    dequantize_row_hplq_g1(x, y, k, 3);
+}
+
+void quantize_row_hplq_g1_4_ref(const float * GGML_RESTRICT x, block_hplq_g1_4 * GGML_RESTRICT y, int64_t k) {
+    quantize_row_hplq_g1_ref(x, y, k, 4);
+}
+
+void dequantize_row_hplq_g1_4(const block_hplq_g1_4 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) {
+    dequantize_row_hplq_g1(x, y, k, 4);
+}
+
+void quantize_row_hplq_g1_5_ref(const float * GGML_RESTRICT x, block_hplq_g1_5 * GGML_RESTRICT y, int64_t k) {
+    quantize_row_hplq_g1_ref(x, y, k, 5);
+}
+
+void dequantize_row_hplq_g1_5(const block_hplq_g1_5 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) {
+    dequantize_row_hplq_g1(x, y, k, 5);
+}
+
+void quantize_row_hplq_g1_6_ref(const float * GGML_RESTRICT x, block_hplq_g1_6 * GGML_RESTRICT y, int64_t k) {
+    quantize_row_hplq_g1_ref(x, y, k, 6);
+}
+
+void dequantize_row_hplq_g1_6(const block_hplq_g1_6 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) {
+    dequantize_row_hplq_g1(x, y, k, 6);
+}
+
 // reference implementation for deterministic creation of model files
 void quantize_row_q1_0_ref(const float * GGML_RESTRICT x, block_q1_0 * GGML_RESTRICT y, int64_t k) {
     static const int qk = QK1_0;
@@ -5379,7 +5474,7 @@ static bool validate_e_e8m0(uint8_t e, size_t i) {
     }
 
 bool ggml_validate_row_data(enum ggml_type type, const void * data, size_t nbytes) {
-    if (type < 0 || type >= GGML_TYPE_COUNT) {
+    if (type < 0 || type >= GGML_TYPE_COUNT || ggml_type_size(type) == 0) {
         fprintf(stderr, "%s: invalid type %d\n", __func__, type);
         return false;
     }
@@ -5500,6 +5595,26 @@ bool ggml_validate_row_data(enum ggml_type type, const void * data, size_t nbyte
                         return false;
                     }
                 }
+            } break;
+        case GGML_TYPE_HPLQ_G1_2:
+            {
+                VALIDATE_ROW_DATA_D_F16_IMPL(block_hplq_g1_2, data, nb);
+            } break;
+        case GGML_TYPE_HPLQ_G1_3:
+            {
+                VALIDATE_ROW_DATA_D_F16_IMPL(block_hplq_g1_3, data, nb);
+            } break;
+        case GGML_TYPE_HPLQ_G1_4:
+            {
+                VALIDATE_ROW_DATA_D_F16_IMPL(block_hplq_g1_4, data, nb);
+            } break;
+        case GGML_TYPE_HPLQ_G1_5:
+            {
+                VALIDATE_ROW_DATA_D_F16_IMPL(block_hplq_g1_5, data, nb);
+            } break;
+        case GGML_TYPE_HPLQ_G1_6:
+            {
+                VALIDATE_ROW_DATA_D_F16_IMPL(block_hplq_g1_6, data, nb);
             } break;
         case GGML_TYPE_Q1_0:
             {

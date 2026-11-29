@@ -777,10 +777,12 @@ static struct gguf_context * gguf_init_from_reader(const struct gguf_reader & gr
         {
             ok = ok && gr.read(info.t.type);
 
-            // check that tensor type is within defined range
-            if (info.t.type < 0 || info.t.type >= GGML_TYPE_COUNT) {
-                GGML_LOG_ERROR("%s: tensor '%s' has invalid ggml type %d. should be in [0, %d)\n",
-                    __func__, info.t.name, info.t.type, GGML_TYPE_COUNT);
+            // DenseX: reserved enum values have no registered block layout.
+            if (info.t.type < 0 || info.t.type >= GGML_TYPE_COUNT ||
+                ggml_type_name(info.t.type) == nullptr || ggml_blck_size(info.t.type) == 0) {
+                GGML_LOG_ERROR("%s: tensor '%s' uses unsupported/unknown ggml_type %d "
+                    "(not supported by this DenseX build; check model format/version)\n",
+                    __func__, info.t.name, (int) info.t.type);
                 ok = false;
                 break;
             }
@@ -788,7 +790,7 @@ static struct gguf_context * gguf_init_from_reader(const struct gguf_reader & gr
             const int64_t blck_size = ggml_blck_size(info.t.type);
 
             // check that row size is divisible by block size
-            if (blck_size == 0 || info.t.ne[0] % blck_size != 0) {
+            if (info.t.ne[0] % blck_size != 0) {
                 GGML_LOG_ERROR("%s: tensor '%s' of type %d (%s) has %" PRId64 " elements per row, "
                     "not a multiple of block size (%" PRId64 ")\n",
                     __func__, info.t.name, (int) info.t.type, ggml_type_name(info.t.type), info.t.ne[0], blck_size);

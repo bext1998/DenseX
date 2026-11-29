@@ -2,11 +2,13 @@
 
 #include "ggml.h"
 #include "ggml-cpu.h"
+#include "../ggml/src/ggml-quants.h"
 
 #undef NDEBUG
 #include <assert.h>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <math.h>
 #include <stdio.h>
 #include <string>
@@ -192,6 +194,8 @@ static int test_vec_dot_q(bool verbose) {
                 type == GGML_TYPE_TQ1_0   ? MAX_QUANTIZATION_TOTAL_ERROR_TERNARY :
                 type == GGML_TYPE_TQ2_0   ? MAX_QUANTIZATION_TOTAL_ERROR_TERNARY :
                 type == GGML_TYPE_Q2_0    ? MAX_QUANTIZATION_TOTAL_ERROR_TERNARY :
+                type == GGML_TYPE_HPLQ_G1_2 ? MAX_QUANTIZATION_TOTAL_ERROR_2BITS :
+                type == GGML_TYPE_HPLQ_G1_3 ? MAX_QUANTIZATION_TOTAL_ERROR_3BITS :
                 type == GGML_TYPE_Q2_K    ? MAX_QUANTIZATION_TOTAL_ERROR_2BITS :
                 type == GGML_TYPE_IQ2_S   ? MAX_QUANTIZATION_TOTAL_ERROR_2BITS :
                 type == GGML_TYPE_Q3_K    ? MAX_QUANTIZATION_TOTAL_ERROR_3BITS :
@@ -213,11 +217,12 @@ static int test_vec_dot_q(bool verbose) {
 
             const float vec_dot_error = dot_product_error(qfns_cpu, type, test_size, test_data.data(), test_data2.data(), nullptr, nullptr, 1);
             const float max_allowed_error = type == GGML_TYPE_Q2_K || type == GGML_TYPE_IQ2_XS || type == GGML_TYPE_IQ2_XXS ||
-                type == GGML_TYPE_IQ3_XXS || type == GGML_TYPE_IQ3_S || type == GGML_TYPE_IQ2_S
+                type == GGML_TYPE_IQ3_XXS || type == GGML_TYPE_IQ3_S || type == GGML_TYPE_IQ2_S ||
+                type == GGML_TYPE_HPLQ_G1_3
                 ? MAX_DOT_PRODUCT_ERROR_LOWBIT
                 : type == GGML_TYPE_Q1_0
                 ? MAX_DOT_PRODUCT_ERROR_BINARY
-                : type == GGML_TYPE_TQ1_0 || type == GGML_TYPE_TQ2_0 || type == GGML_TYPE_Q2_0
+                : type == GGML_TYPE_TQ1_0 || type == GGML_TYPE_TQ2_0 || type == GGML_TYPE_Q2_0 || type == GGML_TYPE_HPLQ_G1_2
                 ? MAX_DOT_PRODUCT_ERROR_TERNARY
                 : type == GGML_TYPE_NVFP4
                 ? MAX_DOT_PRODUCT_ERROR_FP4
@@ -279,6 +284,95 @@ static int test_quantize_imatrix_degenerate(bool verbose) {
     return num_failed;
 }
 
+// DenseX：固定相同輸入，確認位元數增加時誤差下降，並覆蓋零區塊。
+static int test_hplq_g1(bool verbose) {
+    constexpr int64_t n = 3 * 128;
+    std::vector<float> input(n), output(n);
+    generate_data(0.0f, n, input.data());
+    double previous = INFINITY;
+    int failed = 0;
+    for (ggml_type type : {GGML_TYPE_HPLQ_G1_2, GGML_TYPE_HPLQ_G1_3, GGML_TYPE_HPLQ_G1_4,
+                           GGML_TYPE_HPLQ_G1_5, GGML_TYPE_HPLQ_G1_6}) {
+        const auto * traits = ggml_get_type_traits(type);
+        std::vector<uint8_t> packed(ggml_row_size(type, n));
+        traits->from_float_ref(input.data(), packed.data(), n);
+        traits->to_float(packed.data(), output.data(), n);
+        double error = 0.0;
+        for (int64_t i = 0; i < n; ++i) {
+            const double diff = input[i] - output[i];
+            error += diff * diff;
+        }
+        const bool monotonic = error < previous;
+        previous = error;
+        std::vector<float> zero(n, 0.0f);
+        traits->from_float_ref(zero.data(), packed.data(), n);
+        traits->to_float(packed.data(), output.data(), n);
+        const bool exact_zero = std::all_of(output.begin(), output.end(), [](float x) { return x == 0.0f; });
+        const bool ok = monotonic && exact_zero && ggml_blck_size(type) == 128 &&
+                        ggml_type_size(type) == size_t(2 + 16 * (int(type) - 126));
+        failed += !ok;
+        if (verbose || !ok) {
+            printf("%s monotonic error / zero / block: %s (sse=%g)\n", ggml_type_name(type), RESULT_STR[!ok], error);
+        }
+    }
+    return failed;
+}
+
+// DenseX：只驗內積運算，排除原始權重與活化值的量化誤差。
+static int test_hplq_g1_dot(bool verbose) {
+    constexpr int n = 3 * QK_HPLQ_G1;
+    const float scales[] = {0.125f, 1.75f, 7.0f};
+    std::vector<float> weights(n), activations(n), decoded(n);
+    for (int i = 0; i < n; ++i) {
+        weights[i] = scales[i/QK_HPLQ_G1] * (0.35f + std::sin(0.37f*i));
+        activations[i] = (0.1f + 0.07f*(i/QK8_1)) * (1.25f + 0.5f*std::cos(0.23f*i));
+    }
+    std::vector<block_q8_1> q8(n/QK8_1);
+    ggml_get_type_traits_cpu(GGML_TYPE_Q8_1)->from_float(activations.data(), q8.data(), n);
+
+    int failed = 0;
+    for (ggml_type type : {GGML_TYPE_HPLQ_G1_2, GGML_TYPE_HPLQ_G1_3, GGML_TYPE_HPLQ_G1_4,
+                           GGML_TYPE_HPLQ_G1_5, GGML_TYPE_HPLQ_G1_6}) {
+        const auto * traits = ggml_get_type_traits(type);
+        const auto * cpu = ggml_get_type_traits_cpu(type);
+        std::vector<uint8_t> packed(ggml_row_size(type, n));
+        traits->from_float_ref(weights.data(), packed.data(), n);
+        traits->to_float(packed.data(), decoded.data(), n);
+        const int bits = int(type) - int(GGML_TYPE_HPLQ_G1_2) + 2;
+        const double bias = (1 << (bits - 1)) - 0.5;
+        double expected = 0.0;
+        bool sum_rounding = false;
+
+        for (int c = 0; c < n/QK8_1; ++c) {
+            ggml_half dh;
+            std::memcpy(&dh, packed.data() + (c/4)*ggml_type_size(type), sizeof(dh));
+            const double dw = ggml_fp16_to_fp32(dh);
+            const double d8 = ggml_fp16_to_fp32(q8[c].d);
+            const double s8 = ggml_fp16_to_fp32(q8[c].s);
+            int sum_q = 0;
+            for (int j = 0; j < QK8_1; ++j) {
+                expected += double(decoded[c*QK8_1 + j]) * d8 * q8[c].qs[j];
+                sum_q += q8[c].qs[j];
+            }
+            // DenseX：Q8_1 的 FP16 s 與 d*sum(q) 可不同，須保留規格的 bias 修正。
+            expected += dw * bias * (d8*sum_q - s8);
+            sum_rounding |= d8*sum_q != s8;
+        }
+
+        float actual = 0.0f;
+        cpu->vec_dot(n, &actual, 0, packed.data(), 0, q8.data(), 0, 1);
+        const double error = std::abs(double(actual) - expected);
+        const double tolerance = 1e-5 * std::max(1.0, std::abs(expected));
+        const bool ok = sum_rounding && std::isfinite(actual) && error <= tolerance;
+        failed += !ok;
+        if (verbose || !ok) {
+            printf("%s quantized dot reference: %s (actual=%g expected=%.9g error=%g tolerance=%g)\n",
+                   ggml_type_name(type), RESULT_STR[!ok], actual, expected, error, tolerance);
+        }
+    }
+    return failed;
+}
+
 int main(int argc, char * argv[]) {
     bool verbose = false;
 
@@ -301,6 +395,8 @@ int main(int argc, char * argv[]) {
     num_failed += test_vec_dot_f32(verbose);
     num_failed += test_vec_dot_q(verbose);
     num_failed += test_quantize_imatrix_degenerate(verbose);
+    num_failed += test_hplq_g1(verbose);
+    num_failed += test_hplq_g1_dot(verbose);
 
     if (num_failed || verbose) {
         printf("%d tests failed\n", num_failed);

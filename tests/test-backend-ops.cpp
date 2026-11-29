@@ -9744,6 +9744,42 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
     std::vector<std::unique_ptr<test_case>> test_cases;
     std::default_random_engine rng(0);
 
+    // DenseX：涵蓋 MMVQ、cuBLAS 與奇數區塊的 2-byte 對齊。
+    for (ggml_type type : {GGML_TYPE_HPLQ_G1_2, GGML_TYPE_HPLQ_G1_3, GGML_TYPE_HPLQ_G1_4,
+                           GGML_TYPE_HPLQ_G1_5, GGML_TYPE_HPLQ_G1_6}) {
+        for (int64_t k : {5120, 6144, 17408}) {
+            for (int64_t n : {1, 2, 8, 32, 128}) {
+                test_cases.emplace_back(new test_mul_mat(type, GGML_TYPE_F32, 33, n, k, {1, 1}, {1, 1}));
+            }
+        }
+        for (int64_t k : {128, 384}) {
+            test_cases.emplace_back(new test_mul_mat(type, GGML_TYPE_F32, 33, 8, k, {1, 1}, {1, 1}));
+        }
+        for (bool view : {false, true}) {
+            test_cases.emplace_back(new test_get_rows(type, 384, 7, 5, 2, 1, true, view));
+            for (ggml_type dst : {GGML_TYPE_F32, GGML_TYPE_F16, GGML_TYPE_BF16}) {
+                const std::array<int64_t, 4> perm = view ? std::array<int64_t, 4>{0, 2, 1, 3}
+                                                        : std::array<int64_t, 4>{0, 0, 0, 0};
+                test_cases.emplace_back(new test_cpy(type, dst, {384, 3, 2, 1}, {-1, -1, -1, -1}, perm));
+            }
+        }
+        for (ggml_type dst : {GGML_TYPE_F32, GGML_TYPE_F16, GGML_TYPE_BF16}) {
+            test_cases.emplace_back(new test_cpy(type, dst, {384, 3, 2, 1}, {128, 6, 3, 1}));
+            test_cases.emplace_back(new test_cpy(type, dst, {384, 3, 2, 1}, {-1, -1, -1, -1},
+                                                 {0, 0, 0, 0}, {0, 2, 1, 3}));
+        }
+    }
+
+    // DenseX：微基準也先跑相同矩陣尺寸的正確性測試。
+    for (ggml_type type : {GGML_TYPE_HPLQ_G1_3, GGML_TYPE_IQ3_XXS,
+                           GGML_TYPE_HPLQ_G1_4, GGML_TYPE_Q4_K}) {
+        for (int64_t k : {5120, 17408}) {
+            for (int64_t n : {1, 8}) {
+                test_cases.emplace_back(new test_mul_mat(type, GGML_TYPE_F32, 5120, n, k, {1, 1}, {1, 1}));
+            }
+        }
+    }
+
     // unary ops
     for (ggml_type type : {GGML_TYPE_F16, GGML_TYPE_F32, GGML_TYPE_BF16}) {
         for (int v : {0, 1}) {
@@ -12171,6 +12207,16 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
 // Test cases for performance evaluation: should be representative of real-world use cases
 static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
     std::vector<std::unique_ptr<test_case>> test_cases;
+
+    // DenseX：同尺寸比較 HPLQ 與現行量化型別的單次解碼及八 token 驗證。
+    for (ggml_type type : {GGML_TYPE_HPLQ_G1_3, GGML_TYPE_IQ3_XXS,
+                           GGML_TYPE_HPLQ_G1_4, GGML_TYPE_Q4_K}) {
+        for (int64_t k : {5120, 17408}) {
+            for (int64_t n : {1, 8}) {
+                test_cases.emplace_back(new test_mul_mat(type, GGML_TYPE_F32, 5120, n, k, {1, 1}, {1, 1}));
+            }
+        }
+    }
 
     // SWIGLU at a 27B-class FFN width, fused [gate|up] vs split operands
     // note: same bytes either way, so a backend that indexes them differently shows it here

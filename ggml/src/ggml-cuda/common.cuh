@@ -883,6 +883,76 @@ static __device__ __forceinline__ float get_alibi_slope(
 template <ggml_type type>
 struct ggml_cuda_type_traits;
 
+static __device__ __forceinline__ int get_int_b2(const void * x, const int & i32) {
+    const uint16_t * x16 = (const uint16_t *) x; // assume at least 2 byte alignment
+
+    int x32  = x16[2*i32 + 0] <<  0;
+    x32     |= x16[2*i32 + 1] << 16;
+
+    return x32;
+}
+
+// DenseX: decode four consecutive codes; HPLQ planes only guarantee two-byte alignment.
+template <int bits, typename block_t>
+static __device__ __forceinline__ int hplq_g1_get_int(const block_t * x, const int chunk, const int group) {
+    int u;
+    if constexpr (bits == 2) {
+        u = (get_int_b2(x->qs, 2*chunk + group/4) >> (2*(group%4))) & 0x03030303;
+    } else if constexpr (bits == 3) {
+        u  = (get_int_b2(x->ql, 2*chunk + group/4) >> (2*(group%4))) & 0x03030303;
+        u |= ((get_int_b2(x->qh, chunk) >> group) & 0x01010101) << 2;
+    } else if constexpr (bits == 4) {
+        u = (get_int_b2(x->qs, 4*chunk + group%4) >> (4*(group/4))) & 0x0F0F0F0F;
+    } else if constexpr (bits == 5) {
+        u  = (get_int_b2(x->ql, 4*chunk + group%4) >> (4*(group/4))) & 0x0F0F0F0F;
+        u |= ((get_int_b2(x->qh, chunk) >> group) & 0x01010101) << 4;
+    } else {
+        u  = (get_int_b2(x->ql, 4*chunk + group%4) >> (4*(group/4))) & 0x0F0F0F0F;
+        u |= ((get_int_b2(x->qh, 2*chunk + group/4) >> (2*(group%4))) & 0x03030303) << 4;
+    }
+    return u;
+}
+
+template<>
+struct ggml_cuda_type_traits<GGML_TYPE_HPLQ_G1_2> {
+    static constexpr int qk = QK_HPLQ_G1;
+    static constexpr int qr = QR_HPLQ_G1;
+    static constexpr int qi = QI_HPLQ_G1;
+    static constexpr int bs = sizeof(block_hplq_g1_2);
+};
+
+template<>
+struct ggml_cuda_type_traits<GGML_TYPE_HPLQ_G1_3> {
+    static constexpr int qk = QK_HPLQ_G1;
+    static constexpr int qr = QR_HPLQ_G1;
+    static constexpr int qi = QI_HPLQ_G1;
+    static constexpr int bs = sizeof(block_hplq_g1_3);
+};
+
+template<>
+struct ggml_cuda_type_traits<GGML_TYPE_HPLQ_G1_4> {
+    static constexpr int qk = QK_HPLQ_G1;
+    static constexpr int qr = QR_HPLQ_G1;
+    static constexpr int qi = QI_HPLQ_G1;
+    static constexpr int bs = sizeof(block_hplq_g1_4);
+};
+
+template<>
+struct ggml_cuda_type_traits<GGML_TYPE_HPLQ_G1_5> {
+    static constexpr int qk = QK_HPLQ_G1;
+    static constexpr int qr = QR_HPLQ_G1;
+    static constexpr int qi = QI_HPLQ_G1;
+    static constexpr int bs = sizeof(block_hplq_g1_5);
+};
+
+template<>
+struct ggml_cuda_type_traits<GGML_TYPE_HPLQ_G1_6> {
+    static constexpr int qk = QK_HPLQ_G1;
+    static constexpr int qr = QR_HPLQ_G1;
+    static constexpr int qi = QI_HPLQ_G1;
+    static constexpr int bs = sizeof(block_hplq_g1_6);
+};
+
 template<>
 struct ggml_cuda_type_traits<GGML_TYPE_F16> {
     static constexpr int qk = 1;
