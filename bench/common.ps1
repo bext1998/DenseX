@@ -1,0 +1,151 @@
+# Shared helpers for DenseX measurement scripts (2026-11-11, SPEC measurement protocol "traceability").
+# Dot-source it:  . "$PSScriptRoot\common.ps1"
+#
+# Write-Provenance <outDir> <exe...>: writes <outDir>\provenance.txt with each exe's SHA256 and the BUILD_INFO.txt line
+#   (commit + uncommitted-diff hash) that produced it. Fails if an exe matches no recorded build (rebuilt outside
+#   build.ps1, or by an older build.ps1), so results cannot silently come from an unknown binary.
+# Start-GpuLog <outDir> / Stop-GpuLog: samples SM clock, temperature, power, utilization and memory every 5 s into
+#   <outDir>\gpu_clock.csv, one appended line per sample (nvidia-smi -f buffers and loses short runs when killed).
+
+function Write-Provenance([string]$OutDir, [string[]]$Exe) {
+    $p = Join-Path $OutDir 'provenance.txt'
+    "$(Get-Date -Format s) host=$env:COMPUTERNAME" | Set-Content $p
+    foreach ($e in $Exe) {
+        $sha = (Get-FileHash $e).Hash.Substring(0, 16)
+        $info = Join-Path (Split-Path (Split-Path $e)) 'BUILD_INFO.txt'
+        $rec = if (Test-Path $info) { Get-Content $info | Where-Object { $_ -match "exe_sha256=$sha" } | Select-Object -Last 1 }
+        if (!$rec) { throw "no BUILD_INFO record for $e (sha256 $sha); rebuild it with DenseX\build.ps1" }
+        "$e exe_sha256=$sha <- $rec" | Add-Content $p
+    }
+}
+
+function Start-GpuLog([string]$OutDir) {
+    $csv = Join-Path $OutDir 'gpu_clock.csv'
+    $script:GpuLog = Start-Job -ArgumentList $csv {
+        param($csv)
+        'timestamp, clocks.sm [MHz], temperature.gpu, power.draw [W], utilization.gpu [%], memory.used [MiB]' | Set-Content $csv
+        while ($true) {
+            nvidia-smi --query-gpu=timestamp,clocks.sm,temperature.gpu,power.draw,utilization.gpu,memory.used --format=csv,noheader | Add-Content $csv
+            Start-Sleep 5
+        }
+    }
+}
+
+function Stop-GpuLog {
+    if ($script:GpuLog) { Stop-Job $script:GpuLog; Remove-Job $script:GpuLog; $script:GpuLog = $null }
+}
+
+# GPU_BUSY 以 key=value 記錄 owner、pid、token、since、what、job、job_done。
+# Enter-GpuLock 使用 CreateNew 原子建立鎖；-Wait 每 20 秒重試，否則忙碌時拋錯。
+# 自動接手須確認 Job 內整棵程序樹已結束；pid=0 的手動鎖不自動接手。
+# 子程序繼承 DENSEX_GPU_LOCK_TOKEN，相同 token 的重入由原持有人負責釋鎖。
+# Exit-GpuLock 只釋放自己的鎖；子孫仍存活時保留鎖。
+$script:GpuLockPath = Join-Path $PSScriptRoot 'GPU_BUSY'
+$script:GpuProcs = 'llama-server', 'llama-perplexity', 'llama-cli', 'llama-bench', 'test-backend-ops', 'tbo_*', 'ppl_*', 'server_*'
+
+function Read-GpuLock {
+    if (!(Test-Path $script:GpuLockPath)) { return $null }
+    $h = @{}
+    foreach ($l in (Get-Content $script:GpuLockPath -ErrorAction SilentlyContinue)) { if ($l -match '^(\w+)=(.*)$') { $h[$Matches[1]] = $Matches[2] } }
+    if (!$h.owner) { $h.legacy = (Get-Content $script:GpuLockPath -Raw) }   # old free-text lock from an older script
+    return $h
+}
+
+function Test-GpuLockStale($h) {
+    if ($h.legacy -or !$h.pid -or $h.pid -eq '0') { return $false }
+    # 舊鎖沒有程序樹紀錄，無法排除孤兒程序，須由持有人確認後手動釋放。
+    if (!$h.job) { return $false }
+    if ($h.job_done -and $h.job_done -eq $h.token) { return $true }
+    . "$PSScriptRoot\gpu_lock_job.ps1"
+    return [DenseX.GpuLockJob]::ActiveProcesses($h.job) -eq 0
+}
+
+function Enter-GpuLock([string]$Owner, [string]$What = '', [switch]$Wait, [int]$HolderPid = $PID) {
+    $script:GpuLockMine = $false
+    while ($true) {
+        $h = Read-GpuLock
+        if ($h -and $env:DENSEX_GPU_LOCK_TOKEN -and $h.token -eq $env:DENSEX_GPU_LOCK_TOKEN) { return }   # parent holds it
+        if ($h -and (Test-GpuLockStale $h)) {
+            Write-Warning "GPU_BUSY held by $($h.owner) (pid $($h.pid)) is stale, taking it over"
+            Remove-Item $script:GpuLockPath -ErrorAction SilentlyContinue; $h = $null
+        }
+        $busy = $h -or (Get-Process -Name $script:GpuProcs -ErrorAction SilentlyContinue)
+        if (!$busy) {
+            $token = [guid]::NewGuid().ToString('N').Substring(0, 12)
+            try {
+                $fs = [IO.File]::Open($script:GpuLockPath, 'CreateNew', 'Write', 'None')
+            } catch [IO.IOException] {
+                # 只有 CreateNew 的競爭需要重讀鎖；初始化錯誤直接回報。
+                if (Test-Path -LiteralPath $script:GpuLockPath) { continue }
+                throw
+            }
+            $w = [IO.StreamWriter]::new($fs)
+            try {
+                $job = ''
+                if ($HolderPid -ne 0) {
+                    $job = "Global\DenseX-GpuLock-$token"
+                    $ready = [Threading.EventWaitHandle]::new($false, 'ManualReset', "$job-ready")
+                    try {
+                        $watch = Start-Process (Join-Path $PSHOME 'pwsh.exe') -WindowStyle Hidden -PassThru -ErrorAction Stop -ArgumentList @(
+                            '-NoProfile', '-File', "`"$PSScriptRoot\gpu_lock_watch.ps1`"",
+                            '-JobName', $job, '-HolderPid', $HolderPid,
+                            '-LockPath', "`"$script:GpuLockPath`"", '-Token', $token
+                        )
+                        while (!$ready.WaitOne(100)) {
+                            if ($watch.HasExited) { throw 'GPU 程序樹監看者啟動失敗' }
+                        }
+                    } finally {
+                        $ready.Dispose()
+                        if ($watch) { $watch.Dispose() }
+                    }
+                }
+                $w.Write("owner=$Owner`npid=$HolderPid`ntoken=$token`nsince=$(Get-Date -Format o)`nwhat=$What`njob=$job`n")
+            } finally {
+                $w.Close()
+            }
+            $env:DENSEX_GPU_LOCK_TOKEN = $token; $script:GpuLockToken = $token; $script:GpuLockMine = $true
+            return
+        }
+        if (!$Wait) {
+            $who = if ($h) { if ($h.legacy) { "legacy lock: $($h.legacy.Trim())" } else { "$($h.owner) since $($h.since): $($h.what)" } } else { 'a GPU process is running' }
+            throw "GPU busy ($who)"
+        }
+        Start-Sleep 20
+    }
+}
+
+function Exit-GpuLock {
+    if (!$script:GpuLockMine) { return }
+    $h = Read-GpuLock
+    if ($h -and $h.token -eq $script:GpuLockToken) {
+        . "$PSScriptRoot\gpu_lock_job.ps1"
+        if ($h.job -and [DenseX.GpuLockJob]::ActiveProcesses($h.job) -ne 1) {
+            Write-Warning 'GPU 子程序仍在執行，保留 GPU_BUSY，待整棵程序樹結束後接手'
+        } else {
+            Remove-Item -LiteralPath $script:GpuLockPath -ErrorAction SilentlyContinue
+        }
+    }
+    elseif ($h) { Write-Warning "GPU_BUSY now belongs to $($h.owner), not removing it" }
+    $script:GpuLockMine = $false
+    if ($env:DENSEX_GPU_LOCK_TOKEN -eq $script:GpuLockToken) { Remove-Item Env:DENSEX_GPU_LOCK_TOKEN -ErrorAction SilentlyContinue }
+}
+
+# ---- Default GGUF for the regression harness and the measurement tools (2026-11-15, issue #72) ----
+# Original Qwen3.8-27B ISTA GSQ-RCO IQ3_XXS with MTP (HF revision d562806dbafae37109975e970aae91b43e73b440,
+# 10,442,827,840 bytes); replaces Swift-1.5, whose GGUF the user is deleting. Derived from this file's location so the
+# tree can be moved to another root. Python tools keep their own constant next to their other ROOT-derived paths.
+# 2026-12-01 (move prep): the engine tree will leave the research workspace, so the two roots are overridable:
+#   DENSEX_RESEARCH_ROOT - directory holding HPLQ/, LlamaCppKVMem_Swift27B/, Ninfer... and DenseX/ (default: parent of DenseX)
+#   DENSEX_MODELS_DIR    - models directory (default: <DenseX>/models; models stay on the G: SSD after the move)
+$DenseXRoot = Split-Path $PSScriptRoot
+# 2026-12-01 (stage 2): structure auto-detection. Old layout keeps the engine in <root>\densex; the planned D:
+# layout is the repository itself (<root>\CMakeLists.txt) with bench\ next to it.
+$DenseXSrc = if (Test-Path -LiteralPath (Join-Path $DenseXRoot 'densex\CMakeLists.txt') -PathType Leaf) { Join-Path $DenseXRoot 'densex' } else { $DenseXRoot }
+# Results may live outside the bench tree after the move (G: densex_results); default keeps the current bench\results.
+$DenseXResultsDir = if ($env:DENSEX_RESULTS_DIR) { [IO.Path]::GetFullPath($env:DENSEX_RESULTS_DIR) } else { Join-Path $PSScriptRoot 'results' }
+$DenseXResearchRoot = if ($env:DENSEX_RESEARCH_ROOT) { [IO.Path]::GetFullPath($env:DENSEX_RESEARCH_ROOT) } else { Split-Path $DenseXRoot }
+$DenseXModelsDir = if ($env:DENSEX_MODELS_DIR) { [IO.Path]::GetFullPath($env:DENSEX_MODELS_DIR) } else { Join-Path $DenseXRoot 'models' }
+$DenseXModel = Join-Path $DenseXModelsDir 'ISTA-Qwen3.8-27B-GSQ-RCO\Qwen3.8-27B-GSQ-RCO-IQ3_XXS-mtp.gguf'
+# #73 (2026-11-16): the formal drafter is a separate DFlash2 draft model - single constant for every bench script,
+# z-lab/Qwen3.8-27B-DFlash2-GGUF rev 2d9571f8, Q4_K_M (1,143,006,816 B, SHA256 1a25c568...db131ebd)
+$DenseXDflash2 = Join-Path $DenseXModelsDir 'DFlash2-Qwen3.8-27B\Qwen3.8-27B-DFlash2-Q4_K_M.gguf'
