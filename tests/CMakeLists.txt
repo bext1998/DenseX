@@ -290,6 +290,18 @@ llama_build_and_test(test-chat-template.cpp)
 # DenseX (issue #88): the late-system chat template patch, checked against the shipped Qwen 3.8 template
 llama_build_and_test(test-qwen38-late-system.cpp
     ARGS ${PROJECT_SOURCE_DIR}/models/ggml-vocab-qwen38.gguf ${PROJECT_SOURCE_DIR}/models/templates/Qwen3.8-27B.jinja)
+
+# DenseX（issue #94）：tool_choice="none" 時工具定義不進 prompt（d7490de）。測試直接呼叫
+# oaicompat_chat_params_parse()，那個函式在 tools/server 的 server-context 裡；沒有 server-context 的 configure
+# （bench/run_cpu_tests.ps1 就是 -DLLAMA_BUILD_TOOLS=OFF，mtmd 也不存在）不註冊這個測試。
+# 這裡看選項而不是 TARGET server-context：tools/ 是在 tests/ 之後才 add_subdirectory（根目錄 CMakeLists.txt）。
+if (LLAMA_BUILD_TOOLS AND LLAMA_BUILD_SERVER AND NOT EMSCRIPTEN)
+    llama_build_and_test(test-toolchoice-none.cpp
+        ARGS ${PROJECT_SOURCE_DIR}/models/ggml-vocab-qwen38.gguf)
+    target_include_directories(test-toolchoice-none PRIVATE
+        ${PROJECT_SOURCE_DIR}/tools/server ${PROJECT_SOURCE_DIR}/tools/mtmd)
+    target_link_libraries(test-toolchoice-none PRIVATE server-context)
+endif()
 # debug tool for chat template differential analysis (not registered as a test, run it manually)
 llama_build(test-chat-analysis.cpp)
 llama_build_and_test(test-log.cpp)
