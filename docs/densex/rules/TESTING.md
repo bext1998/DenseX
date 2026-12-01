@@ -26,6 +26,6 @@
 ## GPU
 
 - GPU 同時只跑一項工作。
-- 任何 GPU 工作之前先拿鎖：腳本裡 dot-source `bench/common.ps1` 後呼叫 `Enter-GpuLock -Owner <你> -What <做什麼> -Wait`，結束在 `finally` 呼叫 `Exit-GpuLock`；背景執行用 `bench/run_locked.ps1`（它自己拿鎖）。`gpu_lock.ps1` 已移除，不要再寫這個檔名。
+- 任何 GPU 工作之前先拿鎖：腳本裡 dot-source `bench/common.ps1` 後呼叫 `Enter-GpuLock -Owner <你> -What <做什麼> -Wait`，結束在 `finally` 呼叫 `Exit-GpuLock`；背景執行用 `bench/run_locked.ps1`（它自己拿鎖）。手動做 GPU 工作（不經腳本、跨多個指令持有）用 `bench/gpu_lock.ps1 -Acquire -Owner <你> -What <做什麼>`，做完 `-Release -Owner <你>`，查狀態用 `-Status`。
 - 不要手動寫入或刪除鎖檔 `bench/GPU_BUSY`。
 - 鎖被占用時，建置腳本會拒絕建置。
