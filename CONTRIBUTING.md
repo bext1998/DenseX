@@ -19,7 +19,7 @@ DenseX is an independent fork of llama.cpp, frozen at upstream commit `620d2225`
 
 ## Testing before you commit
 
-Follow `docs/densex/rules/TESTING.md`: build through the build script, `regress.ps1` must end in `REGRESS_PASS`, tool calling 14/14, plus the extra checks for kernel, CUDA and long-context changes. Never weaken a test, golden value or threshold to make a run pass.
+Follow `docs/densex/rules/TESTING.md`: build through `build.ps1`, and `bench/regress.ps1` must end in `REGRESS_PASS` (tool calling 14/14), plus the extra checks for kernel, CUDA and long-context changes. The validation scripts are tracked in this repository under `bench/`; they need a CUDA build and the local model files, so an environment that cannot run them uses the in-repo CI check instead: `.github/workflows/densex-ci.yml` builds CPU-only and runs the ctest allowlist `tests/densex-ci-tests.txt`. Never weaken a test, golden value or threshold to make a run pass.
 
 ## Code style
 
