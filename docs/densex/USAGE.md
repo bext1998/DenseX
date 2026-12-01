@@ -197,6 +197,7 @@ values can override them.
 | `DENSEX_MMQ_SLOTS` | On | MMQ stream-k scheduling over SM/resident-block slots; `0` restores the previous scheduling. |
 | `DENSEX_MMVQ_MAX` | Unset / `-1` uses the built-in type/GPU table | A nonnegative N forces MMVQ through batch N. Leave at its default for the measured presets; `8` is not the tuned default. |
 | `DENSEX_KV_VMM` | `0` (off) | Experimental CUDA virtual-memory KV allocation. Not part of these measured presets; leave off. Runtime use with these guides is **untested**. |
+| `DENSEX_LATE_SYSTEM` | On (unset or nonzero) | Chat-template compatibility switch, not a speed switch. When the model's built-in template rejects a system message that is not the first message, the loaded template is patched so that message renders as its own system turn instead of failing the request. `0` (or any non-numeric value, which `atoi` reads as 0) keeps the template as shipped. Only the built-in template is patched: an explicit `--chat-template` or `--chat-template-file` is used unchanged, and a template without the exact branch stays untouched. |
 
 The reduced vocabulary requires a compatible qwen35 model, an untied output head
 without per-row scales, and the output head on the GPU. Invalid ranking files
@@ -211,8 +212,9 @@ Source definitions:
 [model environment](../../src/llama-densex-env.cpp),
 [GDN state](../../src/llama-memory-recurrent.cpp),
 [ranking loader](../../src/llama-model.cpp),
-[draft logits](../../src/models/qwen35.cpp), and
-[draft argument parser](../../common/arg.cpp).
+[draft logits](../../src/models/qwen35.cpp),
+[draft argument parser](../../common/arg.cpp), and
+[chat-template patch](../../common/chat.cpp).
 
 ### Launch parameters in the examples
 

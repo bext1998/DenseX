@@ -60,7 +60,7 @@ factory 在 `src/llama-model.cpp:46` 的 `llama_model_mapping()`：只建 `qwen3
 
 165 個檔案的 CUDA backend，`ggml/src/` 底下只有它與 `ggml-cpu/`。
 
-- DenseX 的開關集中在這裡與 `src/llama-densex-env.cpp`、`ggml/src/ggml-cuda/densex-env.cuh`：`GGML_CUDA_FA_NATIVE_KV`、`DENSEX_FA_DECODE_MMA`、`DENSEX_MMQ_SLOTS`、`DENSEX_MMVQ_MAX`（README 的開關表）。
+- 引擎側的 DenseX 開關集中在這裡與 `src/llama-densex-env.cpp`、`ggml/src/ggml-cuda/densex-env.cuh`：`GGML_CUDA_FA_NATIVE_KV`、`DENSEX_FA_DECODE_MMA`、`DENSEX_MMQ_SLOTS`、`DENSEX_MMVQ_MAX`（README 的開關表）。chat 端另有一個 `DENSEX_LATE_SYSTEM`（預設開），讀取邏輯在 `common/chat.cpp` 的 `densex_chat_env_read()`（`common_chat_templates_init()` 每次載入範本時呼叫一次，不快取；`densex_chat_env_late_system_raw()` 只給停用時的 log 取原始值），使用者文件見 `docs/densex/USAGE.md` 的開關表，預設值登記在 `scripts/densex_env_defaults.json`。
 - **註解一律英文 ASCII**：`.cu` 由 nvcc 交給 MSVC 編譯，這條路徑沒設 `/utf-8`，中文可能被當 cp950 誤解碼（`docs/densex/rules/CODE_STYLE.md`）。
 - 改這裡必須加跑 `../bench/sanitize.ps1`（`docs/densex/rules/TESTING.md`）；改 CUDA 要另外驗 sm89／sm120 的編譯。
 
