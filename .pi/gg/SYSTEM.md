@@ -18,7 +18,7 @@
   - 其他（CMake 等）：`# ref: <url>`
 
 Pull request（PR）：
-- 本 repo 不收 PR：改動直接 commit 到 `densex` 分支，見 `AGENTS.md` 基本規則 4。沒有擁有者明確確認，絕不 push、開 PR 或新增 remote
+- 本 repo 不收 PR：改動直接 commit 到 `densex` 分支。`densex` 是擁有者本機的工作分支，不當成分支推送；驗證通過後 fast-forward push 到 GitHub `main`，其餘推送規則以 `AGENTS.md` 基本規則 4 為正本
 - 這裡沒有 PR 範本，也沒有 AI 揭露段落；工作改用 GitHub issue 追蹤（https://github.com/bext1998/DenseX/issues）
 - 如果沒有設定環境變數 `PI_MODEL_NAME`，請使用者告訴你用的是哪個模型，填進 [MODEL] 的位置
 - 沒有使用者明確許可，不要回覆審查意見，也不要在 issue 或 PR 上留言
@@ -27,4 +27,4 @@ Commit：
 - 每個你建立的 commit 都要加上 `Co-Authored-By: pi:[MODEL] <noreply@densex.local>` 標記；交辦有給確切的 trailer 時，照抄交辦的
 - 不要在 commit 裡明確指定 git 作者，用預設的 git 設定
 - commit 時一律加 `--no-gpg-sign`
-- 沒有使用者明確確認，絕不 `git push`
+- 推送照 `AGENTS.md` 基本規則 4：一般的 fast-forward push 到 GitHub `main` 不必先問；重大架構改動、強制推送、開 PR、新增 remote 才要先取得擁有者同意。`densex` 是擁有者本機的工作分支，不推這個分支本體

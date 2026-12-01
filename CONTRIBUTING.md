@@ -12,7 +12,7 @@ DenseX is an independent fork of llama.cpp, frozen at upstream commit `620d2225`
 
 ## Making a change
 
-- Commit directly to `densex`. No push, no PR and no new remote without the owner's approval (`AGENTS.md`, base rule 4).
+- Commit directly to `densex`. `densex` is the owner's local work branch, not a published branch: verified work is fast-forwarded to GitHub `main`. Major architecture changes, force pushes, pull requests and new remotes need the owner's approval first. `AGENTS.md` base rule 4 is the authoritative wording; this line only points to it.
 - Behavior changes (speed paths, numerics, memory layout) go behind a switch that is off by default, with the old path kept as the reference. Pure refactors and cleanups must keep output identical.
 - Commit messages say what changed, why, the switch and its default, and the measurement the change is based on (result paths, numbers).
 - Keep third-party attribution intact: `LICENSE`, `AUTHORS`, `licenses/` and per-vendor headers are not to be trimmed as "unused".
