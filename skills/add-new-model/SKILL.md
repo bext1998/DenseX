@@ -9,7 +9,13 @@ DenseX 是給低 VRAM 顯示卡用的家用稠密模型推論引擎，只支援�
 - `qwen35`：Qwen 3.8 系列的主模型，包括 27B 的各家權重與量化版本（例如 ISTA GSQ-RCO、Unsloth UD 各檔位）。
 - `dflash`：`--spec-type draft-dflash` 用的 draft 模型。
 
-其他架構在 issue #10、#86 都已經刪掉：載入時 factory 會直接拒絕（`src/llama-model.cpp` 的 `llama_model_mapping`），部分轉檔路徑也會在轉檔時就擋下（例如 MiniCPM 的 MoE 變體、DeepSeek-V4 文字模型）。其他已刪架構的轉檔類別還留著，轉得出 GGUF，但引擎載入不了。所以「接入新模型」在 DenseX 通常不是「新增一種架構」，而是「讓一個新的模型檔在既有架構上正確、穩定地跑起來」。
+其他架構在 issue #10、#86 都已經刪掉，轉檔與載入兩邊都擋：
+- 載入時 factory 直接拒絕（`src/llama-model.cpp` 的 `llama_model_mapping`）。
+- 轉檔時入口就用白名單 `conversion/densex_allowlist.py` 擋下：`convert_hf_to_gguf.py:254-255` 與 `convert_lora_to_gguf.py:399` 在建立 model class、讀任何權重之前檢查 `config.json` 的架構名稱（`architectures[0]`，多模態時取 `text_config`／`vision_config`），不在白名單就印 `densex-convert:` 開頭的訊息、exit 1、不印 traceback。
+- 白名單只收 `qwen35` 主模型（`Qwen3_5ForCausalLM`／`Qwen3_5ForConditionalGeneration`／`Qwen3_5TextModel`）、DFlash draft（`DFlashDraftModel`／`DFlash2DraftModel`）與 mmproj（`Qwen3_5ForConditionalGeneration`）。它是支援範圍的唯一來源，放寬要走 `AGENTS.md` 基本規則 11。
+- 其他架構的轉檔類別還留在 `conversion/`，但不在白名單就轉不出來，不再有「轉得出 GGUF 但載入不了」的架構；MiniCPM 的 MoE 文字變體（`conversion/minicpm.py:224`）與 DeepSeek-V4（`conversion/deepseek.py:536`）另外保留類別內的第二道攔截。
+
+所以「接入新模型」在 DenseX 通常不是「新增一種架構」，而是「讓一個新的模型檔在既有架構上正確、穩定地跑起來」。
 
 開始前，如果 `AGENTS.md`、`docs/densex/rules/CODE_STYLE.md`、`docs/densex/rules/TESTING.md` 還不在上下文裡，先讀完。
 
