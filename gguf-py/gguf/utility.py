@@ -109,6 +109,9 @@ class SafetensorRemote:
             print(data)
     """
 
+    # 遠端請求逾時秒數；避免網路卡住時永遠不返回
+    REQUEST_TIMEOUT_SECONDS = 60
+
     BASE_DOMAIN = "https://huggingface.co"
 
     @classmethod
@@ -233,7 +236,7 @@ class SafetensorRemote:
         headers = cls._get_request_headers()
         if size > -1:
             headers["Range"] = f"bytes={start}-{start + size}"
-        response = requests.get(url, allow_redirects=True, headers=headers)
+        response = requests.get(url, allow_redirects=True, headers=headers, timeout=cls.REQUEST_TIMEOUT_SECONDS)
         response.raise_for_status()
 
         # Get raw byte data
@@ -255,7 +258,7 @@ class SafetensorRemote:
         try:
             headers = cls._get_request_headers()
             headers["Range"] = "bytes=0-0"
-            response = requests.head(url, allow_redirects=True, headers=headers)
+            response = requests.head(url, allow_redirects=True, headers=headers, timeout=cls.REQUEST_TIMEOUT_SECONDS)
             # Success (2xx) or redirect (3xx)
             return 200 <= response.status_code < 400
         except requests.RequestException:
