@@ -17,8 +17,6 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import (
     Any,
     Callable,
-    ContextManager,
-    Iterable,
     Iterator,
     List,
     Literal,
@@ -346,7 +344,7 @@ class ServerProcess:
                 if response.status_code == 200:
                     self.ready = True
                     return  # server is ready
-            except Exception as e:
+            except Exception:
                 pass
             # Check if process died
             if self.process.poll() is not None:
@@ -458,7 +456,7 @@ class ServerProcess:
             content: list[str] = []
             reasoning_content: list[str] = []
             tool_calls: list[dict] = []
-            finish_reason: Optional[str] = None
+            finish_reason: str | None = None
 
             content_parts = 0
             reasoning_content_parts = 0
