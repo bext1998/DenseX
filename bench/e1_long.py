@@ -45,6 +45,7 @@ ap.add_argument('--spec-type', default=None, choices=('draft-mtp', 'draft-dflash
 ap.add_argument('--draft-model', default=None, help='drafter GGUF for draft-dflash')
 ap.add_argument('--cuda-path', default=None, help='CUDA runtime directory (default: measure.py setting)')
 ap.add_argument('--native-kv', type=int, default=None, help='GGML_CUDA_FA_NATIVE_KV (1 = in-place quantized K/V in MMA FA; omitted = engine default)')
+ap.add_argument('--prefill-watch', action='store_true', help='Log extended GPU state and dmon clocks/PCIe throughput')
 args = ap.parse_args()
 if args.exe:
     DENSEX_EXE = Path(args.exe)
@@ -126,6 +127,8 @@ try:
                 cmd += ['--draft-model', args.draft_model]
             if args.cuda_path:
                 cmd += ['--cuda-path', args.cuda_path]
+            if args.prefill_watch:
+                cmd += ['--prefill-watch']
             t0 = time.time()
             r = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace')
             log(f'{lab} rc={r.returncode} {time.time() - t0:.0f}s {r.stdout.strip()[-160:]} {r.stderr.strip()[-200:]}')
