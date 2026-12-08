@@ -164,9 +164,39 @@ try {
     if (Test-Path "$gdir\golden.txt") { Get-Content "$gdir\golden.txt" | ForEach-Object { $k, $v = $_ -split '='; $gold[$k] = $v } }
     foreach ($d in $depths) {
         $id = "rg$tag-d$d"
-        & $py -I "$b\e1_long.py" --run-id $id @e1args --depths $d --kv q4_0 --kv-v q4_0 --native-kv 1 --exe "$bin\llama-server.exe" --cuda-path $CudaPath *> "$out\e1_d$d.log"
+        $sampleArgs = @('--depths', $d, '--kv', 'q4_0', '--kv-v', 'q4_0', '--native-kv', '1',
+                        '--exe', "$bin\llama-server.exe", '--cuda-path', $CudaPath, '--prefill-watch')
+        & $py -I "$b\e1_long.py" --run-id $id @e1args @sampleArgs *> "$out\e1_d$d.log"
         if ($LASTEXITCODE) { Fail "server run depth $d failed" }
         $res = (Get-Content (Join-Path $DenseXResultsDir "$id\summary.md") | Select-String '^\| \d').Line
+        $rowKey = "$($e1args[1]),$d"
+        $rowsPath = Join-Path $DenseXResultsDir "$id\rows.json"
+        $prefill = $null
+        try {
+            $rows = Get-Content -LiteralPath $rowsPath -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable
+            $prefill = $rows[$rowKey].prefill_tps
+        } catch {
+            S "PREFILL_WATCH d$d read failed: $_"
+        }
+        if ($null -ne $prefill -and $prefill -lt 200) {
+            S ('PREFILL_SLOW d{0} {1:F2}' -f $d, $prefill)
+            if ($d -eq 4000) {
+                # DenseX：補跑只供診斷；原 run id 與原結果仍送入速度及答案閘門。
+                $retryId = "$id-prefill-retry"
+                S "PREFILL_FIRST $id $res"
+                try {
+                    & $py -I "$b\e1_long.py" --run-id $retryId @e1args @sampleArgs *> "$out\e1_d$d-prefill-retry.log"
+                    $retryRc = $LASTEXITCODE
+                    if ($retryRc) { S "PREFILL_RETRY $retryId rc=$retryRc" }
+                    else {
+                        $retryRes = (Get-Content -LiteralPath (Join-Path $DenseXResultsDir "$retryId\summary.md") -ErrorAction Stop | Select-String '^\| \d').Line
+                        S "PREFILL_RETRY $retryId $retryRes"
+                    }
+                } catch {
+                    S "PREFILL_RETRY $retryId diagnostic failed: $_"
+                }
+            }
+        }
         # speed floor = about 80% of the measured baseline for the active drafter; not a benchmark: it catches a run
         # that spilled into shared GPU memory (2026-11-12: other desktop apps held ~400 MiB more VRAM, 4K fell to
         # 3.4 tok/s and every run still passed), or a refactor that made decode an order of magnitude slower.
