@@ -1,4 +1,4 @@
-"""DenseX tool-calling (function calling) regression check over the OpenAI-compatible API.
+r"""DenseX tool-calling (function calling) regression check over the OpenAI-compatible API.
 
 usage:
   python toolcall_check.py --mode run --engine densex --exe <sm86/llama-server.exe> --out DenseX/bench/results/toolcall
@@ -13,6 +13,11 @@ usage:
     mtp12              the pre-#73 MTP-12 @ N=16 flags, byte-identical to the original build (verified with
                        .tmp/df2/flag_diff.py against .tmp/df2/toolcall_check.orig.py)
     mtp8               MTP-8 @ N=16 (same as mtp12 with --spec-draft-n-max 8)
+    none               no speculative decoding or built-in CPU FFN placement
+
+  --model overrides the main GGUF. Put --extra-server-args last and pass individual argv tokens,
+  for example: --extra-server-args -ctk q8_0 -ctv q4_0 -ot 'blk\.7\.ffn_down\.weight=CPU'
+  Do not pass secrets: the server argv is recorded in the results.
 
 Every case uses temperature 0 and one fresh server per engine (started here, killed at the end). Thinking off is the
 default (`chat_template_kwargs: {"enable_thinking": false}`); thinking on sends the top-level
@@ -25,6 +30,7 @@ Cases: T1 single tool, T2 pick one of three, T3 parallel calls, T4 tool result r
 Stock (`--only t1,t4,t6`) is the control for the three cases the task names.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -52,6 +58,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument('--mode', choices=('run', 'summarize'), required=True)
 ap.add_argument('--engine', choices=('densex', 'stock'))
 ap.add_argument('--exe')
+ap.add_argument('--model', type=Path, help='main GGUF file (default: ISTA IQ3_XXS-mtp)')
 ap.add_argument('--out', required=True)
 ap.add_argument('--only', default='', help='comma list of case ids (default: all)')
 ap.add_argument('--context', type=int, default=32768)
@@ -59,9 +66,20 @@ ap.add_argument('--max-tokens', type=int, default=384)  # 2026-11-16 #72: ISTA t
 ap.add_argument('--think-max-tokens', type=int, default=640)
 ap.add_argument('--port', type=int, default=18083)
 ap.add_argument('--ready-timeout', type=int, default=900)
-ap.add_argument('--draft', choices=('dflash2', 'mtp12', 'mtp8'), default='dflash2',
-                help='#73 drafter: dflash2 = formal config (default), mtp12 = pre-#73 MTP-12 @ N=16, mtp8 = MTP-8')
+ap.add_argument('--draft', choices=('dflash2', 'mtp12', 'mtp8', 'none'), default='dflash2',
+                help='drafter: dflash2 (default), mtp12, mtp8, or none (no drafter or built-in CPU FFN placement)')
+ap.add_argument('--extra-server-args', nargs=argparse.REMAINDER, default=[], metavar='ARG',
+                help='append server argv tokens; put last and use --model/--draft to select models')
 args = ap.parse_args()
+
+# DenseX：主模型與草稿選擇只由 harness 設定，避免實際載入與結果標記不一致。
+model_selectors = {'-m', '--model', '-mu', '--model-url', '-dr', '--docker-repo', '-hf', '-hfr', '--hf-repo',
+                   '-hff', '--hf-file', '--models-dir', '--models-preset', '--models-preset-hf',
+                   '-md', '--model-draft', '-hfd', '-hfrd', '--hf-repo-draft', '--mtp', '--dflash'}
+for token in args.extra_server_args:
+    option = token.split('=', 1)[0].replace('_', '-')
+    if option in model_selectors or option.startswith(('--spec-', '--no-spec-', '--draft', '--densex-auto-draft')):
+        ap.error(f'toolcall: {option} is not allowed in --extra-server-args; use --model or --draft')
 
 out = Path(args.out)
 out.mkdir(parents=True, exist_ok=True)
@@ -306,38 +324,42 @@ def save_raw(tag, resp):
 
 # ---------------------------------------------------------------- server
 def launch_flags(exe, engine):
-    common = ['-m', str(MODEL), '-a', 'toolcall', '--host', '127.0.0.1', '--port', str(args.port),
+    common = ['-m', str(args.model or MODEL), '-a', 'toolcall', '--host', '127.0.0.1', '--port', str(args.port),
               '-c', str(args.context), '-np', '1', '-t', '6', '-tb', '6', '-b', '512', '-ub', '128',
-              '-fa', 'on', '-ctk', 'q4_0', '-ctv', 'q4_0', '--temp', '0', '--no-warmup', '--jinja',
-              '--spec-type', 'draft-mtp', '--spec-draft-n-max', '12']
-    tail = ['-ngl', '99', '--load-mode', 'none', '-ot', SPREAD16, '--fit', 'off',
-            '--spec-draft-type-k', 'q8_0', '--spec-draft-type-v', 'q8_0']
-    if args.draft == 'mtp12':
-        pass  # the literals below ARE the pre-#73 MTP-12 @ N=16 flags
-    elif args.draft == 'mtp8':
-        # MTP-8 @ N=16: identical flags, shorter draft
-        common[common.index('--spec-draft-n-max') + 1] = '8'
-    elif args.draft == 'dflash2':
-        # DFlash2 m=7 @ N=22, mirroring e1_long.py + run_r73e_df2_4k_n22.ps1 / run_r73c_df2_long.ps1
-        j = common.index('--spec-type')
-        common[j:j + 4] = ['--spec-type', 'draft-dflash', '--spec-draft-n-max', '7',
-                           '-md', str(DFLASH2_MODEL)]  # -md/--model-draft is the server flag (common/arg.cpp:4277)
-        # N=22 layer spread; --spec-draft-type-k/v q8_0 stays: the r73b answer runs get it from measure.py's
-        # stock branch (verified: measure.py --arm stock --kv q4_0 -> --spec-draft-type-k/v q8_0, -md <draft>)
-        tail = ['-ngl', '99', '--load-mode', 'none', '-ot', SPREAD22, '--fit', 'off',
-                '--spec-draft-type-k', 'q8_0', '--spec-draft-type-v', 'q8_0']
-    if engine == 'stock':
-        return [str(exe)] + common
-    return [str(exe)] + common + tail
+              '-fa', 'on', '-ctk', 'q4_0', '-ctv', 'q4_0', '--temp', '0', '--no-warmup', '--jinja']
+    if args.draft == 'dflash2':
+        common += ['--spec-type', 'draft-dflash', '--spec-draft-n-max', '7', '-md', str(DFLASH2_MODEL)]
+    elif args.draft in ('mtp12', 'mtp8'):
+        common += ['--spec-type', 'draft-mtp', '--spec-draft-n-max', '12' if args.draft == 'mtp12' else '8']
+    if engine == 'densex':
+        common += ['-ngl', '99', '--load-mode', 'none']
+        if args.draft != 'none':
+            common += ['-ot', SPREAD22 if args.draft == 'dflash2' else SPREAD16]
+        common += ['--fit', 'off']
+        if args.draft != 'none':
+            common += ['--spec-draft-type-k', 'q8_0', '--spec-draft-type-v', 'q8_0']
+    return [str(exe)] + common + args.extra_server_args
 
 
-def start_server(exe, engine):
-    # one console per server start: an earlier run must not be lost when a later run only re-runs a few cases
-    console = out / f'{engine}-{time.strftime("%H%M%S")}.console.log'
-    env = {k: v for k, v in os.environ.items() if not k.startswith('DENSEX_DRAFT_VOCAB')}
+def server_env(engine):
+    prefixes = ('DENSEX_DRAFT_VOCAB',)
+    if args.draft == 'none':
+        # DenseX：無草稿模式不能讓繼承的環境變數把草稿重新開啟。
+        prefixes += ('LLAMA_ARG_SPEC_', 'LLAMA_ARG_DRAFT_', 'LLAMA_ARG_N_GPU_LAYERS_DRAFT')
+    env = {k: v for k, v in os.environ.items() if not k.startswith(prefixes)}
+    if args.model is not None:
+        for k in ('LLAMA_ARG_MODEL_URL', 'LLAMA_ARG_HF_REPO', 'LLAMA_ARG_HF_FILE', 'LLAMA_ARG_DOCKER_REPO',
+                  'LLAMA_ARG_MODELS_DIR', 'LLAMA_ARG_MODELS_PRESET'):
+            env.pop(k, None)
     if engine == 'densex':
         env.update(DX_ENV)
-    flags = launch_flags(exe, engine)
+    return env
+
+
+def start_server(flags, engine):
+    # one console per server start: an earlier run must not be lost when a later run only re-runs a few cases
+    console = out / f'{engine}-{time.strftime("%H%M%S")}.console.log'
+    env = server_env(engine)
     log(f'start {" ".join(flags)}')
     f = open(console, 'w', encoding='utf-8', errors='replace')
     proc = subprocess.Popen(flags, stdout=f, stderr=subprocess.STDOUT, env=env)
@@ -370,9 +392,9 @@ def stop(proc, f):
 
 
 # ---------------------------------------------------------------- run
-def run_case(engine, cid, body, check, stream=False):
+def run_case(engine, cid, body, check, meta, stream=False):
     rec = {'case': cid, 'engine': engine, 'thinking': bool((body or {}).get('reasoning_effort')),
-           'started': time.strftime('%H:%M:%S')}
+           'started': time.strftime('%H:%M:%S'), 'meta': meta}
     if body is None:
         rec.update({'passed': False, 'error': 'prerequisite missing (earlier case produced no tool call)'})
         log(f'{cid}: SKIP {rec["error"]}')
@@ -531,15 +553,27 @@ def cases_for(engine, only):
     return cs
 
 
+def run_meta(model, draft, flags):
+    digest = hashlib.sha256()
+    with model.open('rb') as f:
+        size = os.fstat(f.fileno()).st_size
+        for chunk in iter(lambda: f.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return {'model': str(model.resolve()), 'model_bytes': size, 'model_sha16': digest.hexdigest()[:16],
+            'draft': draft, 'server_argv': flags}
+
+
 def mode_run():
-    exe = Path(args.exe or (DX_EXE if args.engine == 'densex' else STOCK_EXE))
-    p = Path(exe)
+    p = Path(args.exe or (DX_EXE if args.engine == 'densex' else STOCK_EXE))
+    flags = launch_flags(p, args.engine)
     rec0 = {'engine': args.engine, 'exe': str(p),
             'exe_mtime': time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(p.stat().st_mtime)),
-            'exe_sha16': __import__('hashlib').sha256(p.read_bytes()).hexdigest()[:16],
-            'flags': ' '.join(launch_flags(p, args.engine))}
+            'exe_sha16': hashlib.sha256(p.read_bytes()).hexdigest()[:16], 'flags': ' '.join(flags)}
+    log(f'hash model {args.model or MODEL}')
+    meta = run_meta(args.model or MODEL, args.draft, flags)
+    rec0.update(meta)
     (out / f'{args.engine}.engine.json').write_text(json.dumps(rec0, ensure_ascii=False, indent=1), encoding='utf-8')
-    proc, f, console = start_server(p, args.engine)
+    proc, f, console = start_server(flags, args.engine)
     ok = False
     try:
         if not wait_ready(proc):
@@ -552,7 +586,7 @@ def mode_run():
             except Exception as err:
                 body = None
                 log(f'{cid}: body build failed {err}')
-            run_case(args.engine, cid, body, check, stream=stream)
+            run_case(args.engine, cid, body, check, meta, stream=stream)
     except Exception as err:
         log(f'ERROR {type(err).__name__}: {err}')
         raise
@@ -582,6 +616,17 @@ def mode_summarize():
     for e in engines:
         m = eng_meta.get(e, {})
         L.append(f'- {e}: `{m.get("exe")}` mtime {m.get("exe_mtime")} sha16 `{m.get("exe_sha16")}`')
+        # DenseX：逐題續跑可能換設定，從摘要實際採用的紀錄取出各組 provenance。
+        groups = {}
+        for (engine, case), row in rows.items():
+            if engine == e and 'meta' in row:
+                key = json.dumps(row['meta'], ensure_ascii=False, sort_keys=True)
+                groups.setdefault(key, []).append(case)
+        for key, cases in groups.items():
+            meta = json.loads(key)
+            L.append(f'  - {", ".join(cases)}: model `{meta["model"]}`, {meta["model_bytes"]} B, '
+                     f'SHA256/16 `{meta["model_sha16"]}`, draft `{meta["draft"]}`')
+            L.append(f'    - argv: `{json.dumps(meta["server_argv"], ensure_ascii=False)}`')
     L += ['', '## 結果（每格：通過與否／finish_reason／呼叫數／函式名）', '',
           '| 測例 | DenseX | 原版 stock | 原始回應 |', '|---|---|---|---|']
     order = ['t1', 't2', 't3', 't4', 't5-none', 't5-required', 't5-named', 't5-single',
