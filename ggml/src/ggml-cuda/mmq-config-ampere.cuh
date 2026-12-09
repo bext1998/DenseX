@@ -1,4 +1,11 @@
 static constexpr __host__ __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_config_ampere(ggml_type type, int J, bool fallback) {
+    // DenseX: start with the existing 128-row signed-int8 MMA tile geometry.
+    if (type == GGML_TYPE_HPLQ_G1_2 || type == GGML_TYPE_HPLQ_G1_3) {
+        switch (J) {
+            case 8: case 16: case 32: case 64: case 128:
+                return ggml_cuda_mmq_config(type, 256, 1, 128, J, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, fallback);
+        }
+    }
     CASE(GGML_TYPE_Q1_0, 256, 1, 128,   8, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, true);
     CASE(GGML_TYPE_Q1_0, 256, 1, 128,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, true);
     CASE(GGML_TYPE_Q1_0, 256, 1, 128,  32, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, true);
