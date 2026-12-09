@@ -382,7 +382,8 @@ bool ggml_cuda_should_use_mmq(const ggml_tensor * src0, int cc, int64_t ne11, in
         case GGML_TYPE_HPLQ_G1_3: {
             static const bool enabled = [] {
                 const char * value = getenv("DENSEX_HPLQ_MMQ");
-                return value && value[0] == '1' && value[1] == '\0';
+                // Default on; DENSEX_HPLQ_MMQ=0 restores the F16-dequant + cuBLAS path.
+                return !(value && value[0] == '0' && value[1] == '\0');
             }();
             // DenseX: the Ampere tile loader reads two complete G1 blocks per row.
             mmq_supported = enabled && n_experts == 0 && ne11 > MMVQ_MAX_BATCH_SIZE &&
