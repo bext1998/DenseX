@@ -1,5 +1,6 @@
 #include "common.cuh"
 #include "mmq.cuh"
+#include "mmvq.cuh"
 #include "quantize.cuh"
 #include "mmid.cuh"
 
@@ -70,6 +71,12 @@ static void ggml_cuda_mul_mat_q_switch_type(ggml_backend_cuda_context & ctx, con
             mul_mat_q_case<GGML_TYPE_IQ4_NL, GGML_PREC_Q8>(ctx, args, stream);
             break;
 // -----------------------------------------------------------------------
+        case GGML_TYPE_HPLQ_G1_2:
+            mul_mat_q_case<GGML_TYPE_HPLQ_G1_2, GGML_PREC_Q8>(ctx, args, stream);
+            break;
+        case GGML_TYPE_HPLQ_G1_3:
+            mul_mat_q_case<GGML_TYPE_HPLQ_G1_3, GGML_PREC_Q8>(ctx, args, stream);
+            break;
         case GGML_TYPE_MXFP4:
             // src1 at Q4 uses the native FP4 instructions, which are Blackwell-only
             if (prec_src1 == GGML_PREC_Q4) {
@@ -362,14 +369,28 @@ void ggml_cuda_mul_mat_q(
     ggml_cuda_mul_mat_q_switch_type(ctx, args, stream, prec_src1);
 }
 
-bool ggml_cuda_should_use_mmq(enum ggml_type type, int cc, int64_t ne11, int64_t n_experts) {
+bool ggml_cuda_should_use_mmq(const ggml_tensor * src0, int cc, int64_t ne11, int64_t n_experts) {
 #ifdef GGML_CUDA_FORCE_CUBLAS
     return false;
 #endif // GGML_CUDA_FORCE_CUBLAS
 
+    const ggml_type type = src0->type;
     bool mmq_supported;
 
     switch (type) {
+        case GGML_TYPE_HPLQ_G1_2:
+        case GGML_TYPE_HPLQ_G1_3: {
+            static const bool enabled = [] {
+                const char * value = getenv("DENSEX_HPLQ_MMQ");
+                // Default on; DENSEX_HPLQ_MMQ=0 restores the F16-dequant + cuBLAS path.
+                return !(value && value[0] == '0' && value[1] == '\0');
+            }();
+            // DenseX: the Ampere tile loader reads two complete G1 blocks per row.
+            mmq_supported = enabled && n_experts == 0 && ne11 > MMVQ_MAX_BATCH_SIZE &&
+                src0->ne[0] % MMQ_ITER_K == 0 &&
+                cc >= GGML_CUDA_CC_AMPERE && cc < GGML_CUDA_CC_ADA_LOVELACE && ampere_mma_available(cc);
+            break;
+        }
         case GGML_TYPE_Q1_0:
         case GGML_TYPE_Q2_0:
         case GGML_TYPE_Q4_0:

@@ -1416,6 +1416,62 @@ template <ggml_type type, int J, bool fallback> static __device__ __forceinline_
     }
 }
 
+template <ggml_type type, int J, bool fallback>
+static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_hplq_g1(
+        const char * __restrict__ x, int * x_tile, const int kbx0, const int i_max, const int stride) {
+    static_assert(type == GGML_TYPE_HPLQ_G1_2 || type == GGML_TYPE_HPLQ_G1_3, "Unsupported HPLQ MMQ type");
+    constexpr int bits = type == GGML_TYPE_HPLQ_G1_2 ? 2 : 3;
+    using block_t = std::conditional_t<bits == 2, block_hplq_g1_2, block_hplq_g1_3>;
+    constexpr int warp_size = ggml_cuda_get_physical_warp_size();
+    constexpr int nwarps = ggml_cuda_mmq_get_nthreads(type, J, fallback, GGML_PREC_Q8) / warp_size;
+    constexpr int I = ggml_cuda_mmq_get_I(type, J, fallback, GGML_PREC_Q8);
+    constexpr int chunks_per_block = QK_HPLQ_G1 / QK8_1;
+    constexpr int words_per_block = QK_HPLQ_G1 / 4;
+
+#if defined(TURING_MMA_AVAILABLE)
+    constexpr int qs_stride = ggml_cuda_mmq_get_sram_stride(type, J, fallback, GGML_PREC_Q8);
+    float * x_df = (float *) (x_tile + 2*MMQ_TILE_NE_K);
+#else
+    constexpr int qs_stride = 2*MMQ_TILE_NE_K + 1;
+    constexpr tile_x_sizes txs = mmq_get_dp4a_tile_x_sizes(type, I);
+    float * x_df = (float *) (x_tile + txs.qs);
+#endif
+
+    // DenseX: an odd signed byte represents 2*(u - bias) exactly, eliminating the activation sum.
+    const int k = threadIdx.x;
+    const int chunk = k / QI8_1;
+    const int group = k % QI8_1;
+    constexpr int bias = ((1 << bits) - 1) * 0x01010101;
+
+#pragma unroll
+    for (int i0 = 0; i0 < I; i0 += nwarps) {
+        const int i = i0 + threadIdx.y;
+        const int row = fallback ? min(i, i_max) : i;
+        const block_t * bxi = (const block_t *) x + kbx0 + row*stride;
+
+#pragma unroll
+        for (int b = 0; b < MMQ_ITER_K/QK_HPLQ_G1; ++b) {
+            const int u = hplq_g1_get_int<bits>(bxi + b, chunk, group);
+            x_tile[i*qs_stride + b*words_per_block + k] = __vsub4(u << 1, bias);
+        }
+    }
+
+    constexpr int chunks_per_tile = MMQ_ITER_K / QK8_1;
+    constexpr int rows_per_warp = warp_size / chunks_per_tile;
+    const int scale = threadIdx.x % chunks_per_tile;
+#pragma unroll
+    for (int i0 = 0; i0 < I; i0 += nwarps*rows_per_warp) {
+        const int i = i0 + threadIdx.y*rows_per_warp + threadIdx.x/chunks_per_tile;
+        const int row = fallback ? min(i, i_max) : i;
+        const block_t * bxi = (const block_t *) x + kbx0 + row*stride + scale/chunks_per_block;
+#if defined(TURING_MMA_AVAILABLE)
+        x_df[i*qs_stride + scale] = 0.5f * __half2float(bxi->d);
+#else
+        x_df[i*chunks_per_tile + i/(QI8_0/2) + scale] = 0.5f * __half2float(bxi->d);
+#endif
+    }
+}
+
 template <ggml_type type, int J, bool fallback> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_iq4_xs(
         const char * __restrict__ x, int * __restrict__ x_tile, const int kbx0, const int i_max, const int stride) {
     constexpr int warp_size   = ggml_cuda_get_physical_warp_size();
