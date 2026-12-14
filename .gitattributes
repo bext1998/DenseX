@@ -1,0 +1,3 @@
+# Git hooks are executed by sh: keep them LF-only even with core.autocrlf=true,
+# otherwise a Windows checkout hands the hook a \r and the shebang line breaks.
+.githooks/* text eol=lf
