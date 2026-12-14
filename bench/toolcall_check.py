@@ -24,10 +24,10 @@ default (`chat_template_kwargs: {"enable_thinking": false}`); thinking on sends 
 `reasoning_effort: "medium"` plus `enable_thinking: true` (project rule: never xhigh).
 Raw responses: <out>/raw/<engine>-<case>.json (the whole JSON body, or the reassembled stream);
 one summary line per case in <out>/<engine>.jsonl (append-only across re-runs).
-Run manifest: <out>/<engine>.run.json records the expected case list, the cases this run actually
-executed, the failed ones and all_passed. The exit code is 0 only when every case of this run
-passed; a failed server start or any failed case exits 1. `--only` runs stay valid for manual
-checks (manifest.partial=true); the regression runner additionally requires the full set.
+每一次執行的判定寫在 <out>/<engine>.run.json：期望案例、本次實際執行的案例、失敗的案例與
+all_passed。只有本次每個案例都通過才 exit 0；server 起不來或有任一案例失敗都 exit 1。
+`--only` 仍可用於手動檢查（manifest.partial=true），regress 端另外要求集合等於它自己釘住的
+14 個案例。
 
 Cases: T1 single tool, T2 pick one of three, T3 parallel calls, T4 tool result round trip, T5 tool_choice
 (none / required / named), T6 streaming, T7 no tool needed, T8 thinking on/off for T1 and T4.
@@ -609,7 +609,7 @@ def mode_run():
         log(f'{args.engine} done ok={ok}')
 
     # 離開碼與本次執行清單寫在同一份 manifest：只看 jsonl 的 append 內容無法證明是這一輪。
-    # 部分案例（--only）可以通過，但 regression 端會另外要求集合等於 expected。
+    # 部分案例（--only）可以通過，但 regress 端會另外要求集合等於它自己釘住的案例清單。
     manifest['all_passed'] = bool(ran) and not failed and error is None
     if error:
         manifest['error'] = error

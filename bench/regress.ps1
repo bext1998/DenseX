@@ -81,9 +81,8 @@ try {
     # the whole run holds the GPU lock: builds and the CPU tests would perturb someone else's measurement, and
     # DenseXuild.ps1 refuses to build while another owner holds it (builds below inherit this lock's token)
     Enter-GpuLock -Owner "regress.ps1 $Name" -What "regress $tag" -Wait
-    # 1. build every target the later layers use (tests enabled so test-backend-ops is current).
-    #    Each build is checked twice: the child's exit code AND the BUILD_FINISHED marker, so a
-    #    build that exits non-zero without the marker, or writes the marker then fails, both fail.
+    # 1. 建置後面各層要用的目標（開啟 tests，讓 test-backend-ops 是最新的）。
+    #    每個建置同時核對子程序的離開碼與 BUILD_FINISHED：沒有抵達結尾就寫 marker，或寫了之後才失敗，兩者都要擋。
     foreach ($t in 'llama-server', 'llama-perplexity', 'test-backend-ops', 'llama-quantize') {
         pwsh -NoProfile -File "$dx\build.ps1" -Target $t -Tests -Name $Name -Arch $Arch -CudaPath $CudaPath $(if ($Src) { @('-Src', $Src) }) *> "$out\build_$t.log"
         $buildRc = $LASTEXITCODE
@@ -93,31 +92,30 @@ try {
     Write-Provenance $out "$bin\llama-server.exe", "$bin\llama-perplexity.exe", "$bin\test-backend-ops.exe", "$bin\llama-quantize.exe"
     S "1 build OK ($((Get-Content "$out\provenance.txt")[1] -replace '.*<- ', ''))"
 
-    # 2. CPU llama_context state tests on the Qwen35 dummy model, deferred GDN default and off.
-    #    run_ctxtest.ps1 exits non-zero unless the model generation and both test runs exited 0, and
-    #    writes this run's per-step exit codes to ctxtest/rc.txt; check the script, the markers and rc.
+    # 2. CPU llama_context 狀態測試（Qwen35 dummy 模型，deferred 預設與關閉各一次）。
+    #    run_ctxtest.ps1 只有在模型產生與兩次測試都 rc=0 時才 exit 0，並把本次 run 的逐步離開碼
+    #    以 run=<runId> 追加到 ctxtest/rc.txt、runId 寫在 ctxtest/last_run.txt。這裡只認「本次 run」
+    #    的那一段，所以舊紀錄不會讓新的一次誤判通過，也不會被新的一次蓋掉。
     $ctx = Join-Path $DenseXResultsDir "ctxtest$(if ($Name -ne 'sm86') { "-$Name" })"
     pwsh -NoProfile -File "$b\run_ctxtest.ps1" -Name $Name $(if ($Src) { @('-Src', $Src) }) *> "$out\ctxtest.log"
     $ctxRc = $LASTEXITCODE
     if ($ctxRc -ne 0) { Fail "ctxtest script failed (rc=$ctxRc, see $out\ctxtest.log)" }
-    if (!(Select-String -Path "$ctx\rc.txt" -Pattern '^CTXTEST_FINISHED$' -Quiet)) { Fail "ctxtest did not reach CTXTEST_FINISHED (see $ctx\rc.txt)" }
+    $ctxRun = if (Test-Path "$ctx\last_run.txt") { (Get-Content "$ctx\last_run.txt" -Raw).Trim() } else { '' }
+    if (!$ctxRun) { Fail "ctxtest wrote no last_run.txt (see $ctx\rc.txt)" }
+    $ctxLines = @(Get-Content "$ctx\rc.txt" | Where-Object { $_ -match "^run=$([regex]::Escape($ctxRun))\s" })
+    if (!($ctxLines -match ' CTXTEST_FINISHED$')) { Fail "ctxtest run $ctxRun did not reach CTXTEST_FINISHED" }
+    if (!($ctxLines -match ' gen rc=0( |$)')) { Fail "ctxtest run $ctxRun model generation rc is not 0" }
     foreach ($v in 'default', 'off') {
         if (!(Select-String -Path "$ctx\$v.log" -Pattern 'models: 1 passed, 0 failed' -Quiet)) { Fail "ctxtest $v failed" }
-        $rcLine = Select-String -Path "$ctx\rc.txt" -Pattern "^$v rc=(\d+)$" | Select-Object -Last 1
-        if (!$rcLine -or $rcLine.Matches[0].Groups[1].Value -ne '0') {
-            Fail "ctxtest $v exit code is $($rcLine.Matches[0].Groups[1].Value) (want 0)"
-        }
+        if (!($ctxLines -match " $v rc=0( |$)")) { Fail "ctxtest run $ctxRun $v exit code is not 0" }
     }
-    $genRc = Select-String -Path "$ctx\rc.txt" -Pattern '^gen rc=(\d+)$' | Select-Object -Last 1
-    if (!$genRc -or $genRc.Matches[0].Groups[1].Value -ne '0') { Fail "ctxtest model generation exit code is not 0" }
     S '2 CPU context-state tests OK (default, deferred off)'
 
-    # 2b. CPU ctest allowlist (#76): the upstream + DenseX unit tests that pass in a CPU-only build (sampling,
-    #     grammar, gguf, chat, draft-kv-window, kv-storage-contract, mtp-seq-nmax, gdn-deferred, late-system...).
-    #     About 20 s with a warm build\cpu-tests; the first run builds it (about 2 min). The list is
-    #     tests\densex-ci-tests.txt - the same file CI runs, so local and CI ranges cannot drift apart; the count is
-    #     whatever that file says (no hardcoded number here). run_cpu_tests.ps1 fails on any build error, unknown
-    #     list entry, skipped test or count mismatch; exit 0 only on CPU_TESTS_PASS.
+    # 2b. CPU ctest 允許清單（#76）：在純 CPU 建置可通過的 upstream 與 DenseX 單元測試（sampling、grammar、
+    #     gguf、chat、draft-kv-window、kv-storage-contract、mtp-seq-nmax、gdn-deferred、late-system…）。
+    #     清單就是 tests\densex-ci-tests.txt：CI 與這裡讀同一份，所以本機與 CI 的範圍不會再分岔；案例數由清單
+    #     決定，這裡不寫死。暖的 build\cpu-tests 約 20 秒，第一次要建置約 2 分鐘。run_cpu_tests.ps1 遇到建置
+    #     錯誤、未知清單項目、被 skip 的測試或數量不符都會失敗；只有 CPU_TESTS_PASS 才 exit 0。
     pwsh -NoProfile -File "$b\run_cpu_tests.ps1" -List (Join-Path $dx 'tests\densex-ci-tests.txt') -Name $Name $(if ($Src) { @('-Src', $Src) }) *> "$out\cpu_tests.log"
     if ($LASTEXITCODE -ne 0) { Fail "cpu tests failed rc=$LASTEXITCODE (see $out\cpu_tests.log)" }
     S "2b CPU ctest allowlist OK ($(((Select-String -Path "$out\cpu_tests.log" -Pattern 'totals:' | Select-Object -Last 1).Line -replace '.*totals: ', '')))"
@@ -232,12 +230,13 @@ try {
             S "5 answer $gk identical to golden: $res"
         }
     }
-    # 6. tool calling over the OpenAI API (2026-11-15, about 1.5 min): every case of toolcall_check.py must pass. A
-    #    sampling or server change can break tool calls while plain answers stay identical (Strata's --route-prior did,
-    #    and was turned off by default after user reports); #67/#68 fixed two such cases here.
-    #    toolcall_check defaults to the DFlash2 drafter (formal since 2026-11-16); -Draft mtp pins the legacy MTP-12.
-    #    The jsonl is append-only across re-runs, so success cannot be read from it: the runner exits non-zero on any
-    #    failed case and writes <out>/densex.run.json with the expected list and the cases this run executed.
+    # 6. 工具調用（OpenAI API，約 1.5 分鐘）：toolcall_check.py 的每個案例都要過。取樣或 server 改動可能弄壞
+    #    工具調用、一般回答卻一字不差（Strata 的 --route-prior 就是這樣，之後改成預設關閉）；#67/#68 也修過兩個案例。
+    #    toolcall_check 預設用 DFlash2 草稿（2026-11-16 起的正式設定）；-Draft mtp 釘住舊的 MTP-12。
+    #    jsonl 是 append 的，不能拿它判成敗；runner 任一案例失敗就非 0，並把本次執行清單寫進 densex.run.json。
+    #    期望的案例集合寫死在下面（不是從 runner 的 cases_for() 來）：否則清單被換掉時 expected 與 run 會一起變。
+    $tcRequired = @('t1', 't2', 't3', 't4', 't5-none', 't5-required', 't5-named', 't5-single',
+                    't5-err-unknown', 't5-err-noname', 't6', 't7', 't8-t1-think', 't8-t4-think')
     $tcargs = @('--mode', 'run', '--engine', 'densex', '--exe', "$bin\llama-server.exe", '--out', "$out\toolcall")
     if ($Draft -eq 'mtp') { $tcargs += @('--draft', 'mtp12') }
     & $py -I "$b\toolcall_check.py" @tcargs *> "$out\toolcall.log"
@@ -250,14 +249,16 @@ try {
     $tcExpected = @($tcRun.expected | ForEach-Object { [string]$_ })
     $tcDone = @($tcRun.run | ForEach-Object { [string]$_ })
     $tcDistinct = @($tcDone | Sort-Object -Unique)
-    if ($tcExpected.Count -ne 14) { Fail "tool calling: expected list has $($tcExpected.Count) case ids, want exactly 14" }
-    if (@($tcExpected | Sort-Object -Unique).Count -ne 14) { Fail 'tool calling: expected list has duplicate case ids' }
+    if ($tcRequired.Count -ne 14 -or @($tcRequired | Sort-Object -Unique).Count -ne 14) { Fail 'tool calling: the pinned case list is not 14 distinct ids' }
+    if ($tcExpected.Count -ne 14 -or @($tcExpected | Sort-Object -Unique).Count -ne 14) { Fail "tool calling: manifest expected list has $($tcExpected.Count) rows, want 14 distinct" }
     if ($tcDone.Count -ne 14 -or $tcDistinct.Count -ne 14) { Fail "tool calling: ran $($tcDone.Count) rows / $($tcDistinct.Count) distinct cases, want exactly 14 distinct" }
-    $tcMissing = @($tcExpected | Where-Object { $_ -notin $tcDistinct })
-    $tcExtra = @($tcDistinct | Where-Object { $_ -notin $tcExpected })
+    $tcMissing = @($tcRequired | Where-Object { $_ -notin $tcDistinct })
+    $tcExtra = @($tcDistinct | Where-Object { $_ -notin $tcRequired })
     if ($tcMissing.Count -or $tcExtra.Count) {
-        Fail "tool calling: case set mismatch (missing: $($tcMissing -join ', '); unexpected: $($tcExtra -join ', '))"
+        Fail "tool calling: case set differs from the pinned list (missing: $($tcMissing -join ', '); unexpected: $($tcExtra -join ', '))"
     }
+    $tcDrift = @($tcExpected | Where-Object { $_ -notin $tcRequired })
+    if ($tcDrift.Count) { Fail "tool calling: runner expected list drifted from the pinned list: $($tcDrift -join ', ')" }
     if (!$tcRun.all_passed -or @($tcRun.failed).Count) { Fail "tool calling: failed cases: $(@($tcRun.failed) -join ', ') (see $out\toolcall\summary.md)" }
     S "6 tool calling OK: 14/14 distinct cases"
     if ($SetGolden) {
