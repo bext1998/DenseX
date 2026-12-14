@@ -23,7 +23,11 @@ Every case uses temperature 0 and one fresh server per engine (started here, kil
 default (`chat_template_kwargs: {"enable_thinking": false}`); thinking on sends the top-level
 `reasoning_effort: "medium"` plus `enable_thinking: true` (project rule: never xhigh).
 Raw responses: <out>/raw/<engine>-<case>.json (the whole JSON body, or the reassembled stream);
-one summary line per case in <out>/<engine>.jsonl.
+one summary line per case in <out>/<engine>.jsonl (append-only across re-runs).
+Run manifest: <out>/<engine>.run.json records the expected case list, the cases this run actually
+executed, the failed ones and all_passed. The exit code is 0 only when every case of this run
+passed; a failed server start or any failed case exits 1. `--only` runs stay valid for manual
+checks (manifest.partial=true); the regression runner additionally requires the full set.
 
 Cases: T1 single tool, T2 pick one of three, T3 parallel calls, T4 tool result round trip, T5 tool_choice
 (none / required / named), T6 streaming, T7 no tool needed, T8 thinking on/off for T1 and T4.
@@ -573,26 +577,50 @@ def mode_run():
     meta = run_meta(args.model or MODEL, args.draft, flags)
     rec0.update(meta)
     (out / f'{args.engine}.engine.json').write_text(json.dumps(rec0, ensure_ascii=False, indent=1), encoding='utf-8')
+    expected = [cid for cid, _b, _c, _s in cases_for(args.engine, '')]
+    cases = cases_for(args.engine, args.only)
+    ran, failed = [], []
+    manifest = {'engine': args.engine, 'exe_sha16': rec0['exe_sha16'], 'started': time.strftime('%Y-%m-%d %H:%M:%S'),
+                'partial': bool(args.only), 'expected': expected, 'run': ran, 'failed': failed,
+                'all_passed': False}
     proc, f, console = start_server(flags, args.engine)
     ok = False
+    error = None
     try:
         if not wait_ready(proc):
             raise RuntimeError('server did not become healthy')
         ok = True
         log(f'{args.engine} healthy')
-        for cid, build, check, stream in cases_for(args.engine, args.only):
+        for cid, build, check, stream in cases:
             try:
                 body = build()
             except Exception as err:
                 body = None
                 log(f'{cid}: body build failed {err}')
-            run_case(args.engine, cid, body, check, meta, stream=stream)
+            rec = run_case(args.engine, cid, body, check, meta, stream=stream)
+            ran.append(rec['case'])
+            if not rec.get('passed'):
+                failed.append(rec['case'])
     except Exception as err:
-        log(f'ERROR {type(err).__name__}: {err}')
-        raise
+        error = f'{type(err).__name__}: {err}'
+        log(f'ERROR {error}')
     finally:
         stop(proc, f)
         log(f'{args.engine} done ok={ok}')
+
+    # 離開碼與本次執行清單寫在同一份 manifest：只看 jsonl 的 append 內容無法證明是這一輪。
+    # 部分案例（--only）可以通過，但 regression 端會另外要求集合等於 expected。
+    manifest['all_passed'] = bool(ran) and not failed and error is None
+    if error:
+        manifest['error'] = error
+    (out / f'{args.engine}.run.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding='utf-8')
+    if manifest['all_passed']:
+        log(f'TOOLCALL_RUN_PASS {len(ran) - len(failed)}/{len(ran)} cases'
+            + (' (partial)' if args.only else ''))
+        return 0
+    log(f'TOOLCALL_RUN_FAIL {len(ran) - len(failed)}/{len(ran)} cases; failed: {", ".join(failed) or "(none ran)"}'
+        + (f'; error: {error}' if error else ''))
+    return 1
 
 
 def mode_summarize():
@@ -698,6 +726,6 @@ def mode_summarize():
 
 
 if args.mode == 'run':
-    mode_run()
+    raise SystemExit(mode_run())
 else:
     mode_summarize()

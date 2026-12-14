@@ -1,6 +1,8 @@
 # CPU-only llama_context state tests (save/load/copy/rollback/replay...) on the generated Qwen35 dummy model, default
 # (deferred on for qwen35 since 2026-11-10) and with DENSEX_GDN_DEFERRED=0 (Claude 2026-11-10; adapted from wt-draftwin/tests/run-draft-window-cpu.ps1).
-# No GPU. Output: DenseX\bench\results\ctxtest\{default,off}.log ; last line CTXTEST_FINISHED.
+# No GPU. Output: DenseX\bench\results\ctxtest\{default,off}.log and per-step exit codes in rc.txt.
+# rc.txt last line is CTXTEST_FINISHED, or CTXTEST_FAILED and exit 1 when the model generation or either test run
+# exits non-zero, so a caller has to read the exit code instead of trusting the log text.
 param([int]$Jobs = 2, [string]$Src = '', [string]$Name = 'sm86')
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\common.ps1"
@@ -11,6 +13,9 @@ $src   = if ($Src) { $Src } else { $DenseXSrc }
 $build = Join-Path $dx "build\cpu-ctx$sfx"
 $out   = Join-Path $DenseXResultsDir "ctxtest$sfx"
 New-Item -ItemType Directory -Force $out | Out-Null
+$started = Get-Date
+Set-Content -LiteralPath "$out\rc.txt" -Value "start=$($started.ToString('o'))"
+$fail = 0
 if (!$env:VSCMD_VER) {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
     $vs = & $vswhere -version '[17.0,18.0)' -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
@@ -27,13 +32,26 @@ if ($LASTEXITCODE -ne 0) { throw "build failed: $LASTEXITCODE" }
 $models = Join-Path $build 'qwen-models'
 New-Item -ItemType Directory -Force -Path $models | Out-Null
 & (Join-Path $build 'bin/test-llama-archs.exe') -a qwen35 -o $models *> "$out\gen.log"
-if (!(Get-ChildItem -LiteralPath $models -Filter '*.gguf')) { throw 'No Qwen model was generated' }
+$genRc = $LASTEXITCODE
+"gen rc=$genRc" | Add-Content "$out\rc.txt"
+if ($genRc -ne 0) { $fail++ }
+# 本次執行必須真的產生模型：只看目錄裡有沒有舊的 gguf 不算。
+$fresh = @(Get-ChildItem -LiteralPath $models -Filter '*.gguf' | Where-Object { $_.LastWriteTime -ge $started })
+if (!$fresh.Count) { "gen produced no model this run" | Add-Content "$out\rc.txt"; $fail++ }
 $ErrorActionPreference = 'Continue'
 Remove-Item Env:DENSEX_GDN_DEFERRED -ErrorAction SilentlyContinue
 & (Join-Path $build 'bin/test-llama-context.exe') --models $models --test '.*' -ngl 0 --fit off *> "$out\default.log"
-"default rc=$LASTEXITCODE" | Add-Content "$out\rc.txt"
+$defaultRc = $LASTEXITCODE
+"default rc=$defaultRc" | Add-Content "$out\rc.txt"
+if ($defaultRc -ne 0) { $fail++ }
 $env:DENSEX_GDN_DEFERRED = '0'
 & (Join-Path $build 'bin/test-llama-context.exe') --models $models --test '.*' -ngl 0 --fit off *> "$out\off.log"
-"off rc=$LASTEXITCODE" | Add-Content "$out\rc.txt"
+$offRc = $LASTEXITCODE
+"off rc=$offRc" | Add-Content "$out\rc.txt"
+if ($offRc -ne 0) { $fail++ }
 Remove-Item Env:DENSEX_GDN_DEFERRED
+if ($fail) {
+    "CTXTEST_FAILED ($fail failing step(s))" | Add-Content "$out\rc.txt"
+    exit 1
+}
 'CTXTEST_FINISHED' | Add-Content "$out\rc.txt"

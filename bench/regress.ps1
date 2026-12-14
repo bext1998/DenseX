@@ -81,21 +81,35 @@ try {
     # the whole run holds the GPU lock: builds and the CPU tests would perturb someone else's measurement, and
     # DenseXuild.ps1 refuses to build while another owner holds it (builds below inherit this lock's token)
     Enter-GpuLock -Owner "regress.ps1 $Name" -What "regress $tag" -Wait
-    # 1. build every target the later layers use (tests enabled so test-backend-ops is current)
+    # 1. build every target the later layers use (tests enabled so test-backend-ops is current).
+    #    Each build is checked twice: the child's exit code AND the BUILD_FINISHED marker, so a
+    #    build that exits non-zero without the marker, or writes the marker then fails, both fail.
     foreach ($t in 'llama-server', 'llama-perplexity', 'test-backend-ops', 'llama-quantize') {
         pwsh -NoProfile -File "$dx\build.ps1" -Target $t -Tests -Name $Name -Arch $Arch -CudaPath $CudaPath $(if ($Src) { @('-Src', $Src) }) *> "$out\build_$t.log"
-        if (!(Select-String -Path "$out\build_$t.log" -Pattern 'BUILD_FINISHED' -Quiet)) { Fail "build $t failed" }
+        $buildRc = $LASTEXITCODE
+        if ($buildRc -ne 0) { Fail "build $t failed (rc=$buildRc, see $out\build_$t.log)" }
+        if (!(Select-String -Path "$out\build_$t.log" -Pattern 'BUILD_FINISHED' -Quiet)) { Fail "build $t wrote no BUILD_FINISHED marker (rc=$buildRc)" }
     }
     Write-Provenance $out "$bin\llama-server.exe", "$bin\llama-perplexity.exe", "$bin\test-backend-ops.exe", "$bin\llama-quantize.exe"
     S "1 build OK ($((Get-Content "$out\provenance.txt")[1] -replace '.*<- ', ''))"
 
-    # 2. CPU llama_context state tests on the Qwen35 dummy model, deferred GDN default and off
+    # 2. CPU llama_context state tests on the Qwen35 dummy model, deferred GDN default and off.
+    #    run_ctxtest.ps1 exits non-zero unless the model generation and both test runs exited 0, and
+    #    writes this run's per-step exit codes to ctxtest/rc.txt; check the script, the markers and rc.
     $ctx = Join-Path $DenseXResultsDir "ctxtest$(if ($Name -ne 'sm86') { "-$Name" })"
-    Remove-Item "$ctx\default.log", "$ctx\off.log" -ErrorAction SilentlyContinue
     pwsh -NoProfile -File "$b\run_ctxtest.ps1" -Name $Name $(if ($Src) { @('-Src', $Src) }) *> "$out\ctxtest.log"
+    $ctxRc = $LASTEXITCODE
+    if ($ctxRc -ne 0) { Fail "ctxtest script failed (rc=$ctxRc, see $out\ctxtest.log)" }
+    if (!(Select-String -Path "$ctx\rc.txt" -Pattern '^CTXTEST_FINISHED$' -Quiet)) { Fail "ctxtest did not reach CTXTEST_FINISHED (see $ctx\rc.txt)" }
     foreach ($v in 'default', 'off') {
         if (!(Select-String -Path "$ctx\$v.log" -Pattern 'models: 1 passed, 0 failed' -Quiet)) { Fail "ctxtest $v failed" }
+        $rcLine = Select-String -Path "$ctx\rc.txt" -Pattern "^$v rc=(\d+)$" | Select-Object -Last 1
+        if (!$rcLine -or $rcLine.Matches[0].Groups[1].Value -ne '0') {
+            Fail "ctxtest $v exit code is $($rcLine.Matches[0].Groups[1].Value) (want 0)"
+        }
     }
+    $genRc = Select-String -Path "$ctx\rc.txt" -Pattern '^gen rc=(\d+)$' | Select-Object -Last 1
+    if (!$genRc -or $genRc.Matches[0].Groups[1].Value -ne '0') { Fail "ctxtest model generation exit code is not 0" }
     S '2 CPU context-state tests OK (default, deferred off)'
 
     # 2b. CPU ctest allowlist (#76): the upstream + DenseX unit tests that pass in a CPU-only build (sampling,
@@ -222,13 +236,30 @@ try {
     #    sampling or server change can break tool calls while plain answers stay identical (Strata's --route-prior did,
     #    and was turned off by default after user reports); #67/#68 fixed two such cases here.
     #    toolcall_check defaults to the DFlash2 drafter (formal since 2026-11-16); -Draft mtp pins the legacy MTP-12.
+    #    The jsonl is append-only across re-runs, so success cannot be read from it: the runner exits non-zero on any
+    #    failed case and writes <out>/densex.run.json with the expected list and the cases this run executed.
     $tcargs = @('--mode', 'run', '--engine', 'densex', '--exe', "$bin\llama-server.exe", '--out', "$out\toolcall")
     if ($Draft -eq 'mtp') { $tcargs += @('--draft', 'mtp12') }
     & $py -I "$b\toolcall_check.py" @tcargs *> "$out\toolcall.log"
-    $tc = @(Get-Content "$out\toolcall\densex.jsonl" -ErrorAction SilentlyContinue | ForEach-Object { $_ | ConvertFrom-Json })
-    $bad = @($tc | Where-Object { !$_.passed } | ForEach-Object { $_.case })
-    if ($tc.Count -lt 14 -or $bad.Count) { Fail "tool calling: $($tc.Count - $bad.Count)/$($tc.Count) passed, failed: $($bad -join ', ') (see $out\toolcall\summary.md)" }
-    S "6 tool calling OK: $($tc.Count)/$($tc.Count) cases"
+    $tcrc = $LASTEXITCODE
+    if ($tcrc -ne 0) { Fail "tool calling: runner exit $tcrc, at least one case failed (see $out\toolcall.log)" }
+    $tcRunPath = "$out\toolcall\densex.run.json"
+    if (!(Test-Path -LiteralPath $tcRunPath -PathType Leaf)) { Fail "tool calling: no run manifest ($tcRunPath)" }
+    $tcRun = Get-Content -LiteralPath $tcRunPath -Raw | ConvertFrom-Json
+    if ($tcRun.partial) { Fail 'tool calling: this run used --only; the regression needs every case' }
+    $tcExpected = @($tcRun.expected | ForEach-Object { [string]$_ })
+    $tcDone = @($tcRun.run | ForEach-Object { [string]$_ })
+    $tcDistinct = @($tcDone | Sort-Object -Unique)
+    if ($tcExpected.Count -ne 14) { Fail "tool calling: expected list has $($tcExpected.Count) case ids, want exactly 14" }
+    if (@($tcExpected | Sort-Object -Unique).Count -ne 14) { Fail 'tool calling: expected list has duplicate case ids' }
+    if ($tcDone.Count -ne 14 -or $tcDistinct.Count -ne 14) { Fail "tool calling: ran $($tcDone.Count) rows / $($tcDistinct.Count) distinct cases, want exactly 14 distinct" }
+    $tcMissing = @($tcExpected | Where-Object { $_ -notin $tcDistinct })
+    $tcExtra = @($tcDistinct | Where-Object { $_ -notin $tcExpected })
+    if ($tcMissing.Count -or $tcExtra.Count) {
+        Fail "tool calling: case set mismatch (missing: $($tcMissing -join ', '); unexpected: $($tcExtra -join ', '))"
+    }
+    if (!$tcRun.all_passed -or @($tcRun.failed).Count) { Fail "tool calling: failed cases: $(@($tcRun.failed) -join ', ') (see $out\toolcall\summary.md)" }
+    S "6 tool calling OK: 14/14 distinct cases"
     if ($SetGolden) {
         $gbak = "$gdir\backup\$(Get-Date -Format 'yyyyMMdd-HHmmss')"
         $gbak = Commit-GoldenRecord -Dir $gdir -KldTmp $kbTmp -Map $gold -BackupDir $gbak
