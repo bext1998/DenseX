@@ -14,7 +14,12 @@ if ($Acquire) {
 } elseif ($Release) {
     if (!$h) { 'GPU_LOCK_FREE (nothing to release)'; exit 0 }
     if ($h.owner -ne $Owner) { throw "GPU_BUSY belongs to '$(if ($h.legacy) { $h.legacy.Trim() } else { $h.owner })', not '$Owner'; not removed" }
-    Remove-Item $script:GpuLockPath; "GPU_LOCK_RELEASED owner=$Owner"
+    # 手動釋放也走 Exit-GpuLock：它會在互斥鎖內重讀 token 再刪，避免與接手／新建交錯。
+    $script:GpuLockToken = $h.token
+    $script:GpuLockMine = $true
+    Exit-GpuLock
+    if (Test-Path -LiteralPath $script:GpuLockPath) { throw "GPU_LOCK_RELEASE_FAILED: 互斥鎖忙碌或鎖檔仍在，保留 lock 以便重試" }
+    "GPU_LOCK_RELEASED owner=$Owner"
 } else {
     $procs = (Get-Process -Name $script:GpuProcs -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Name)($($_.Id))" }) -join ', '
     if (!$h) { "GPU_LOCK_FREE; GPU processes: $(if ($procs) { $procs } else { 'none' })" }

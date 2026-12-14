@@ -40,11 +40,14 @@ function Stop-GpuLog {
 # 自動接手須確認 Job 內整棵程序樹已結束；pid=0 的手動鎖不自動接手。
 # 子程序繼承 DENSEX_GPU_LOCK_TOKEN，相同 token 的重入由原持有人負責釋鎖。
 # Exit-GpuLock 只釋放自己的鎖；子孫仍存活時保留鎖。
-# 過期接手（2026-12-14）：判斷過期與移除之間有時間差，兩個等待者可能同時看到同一個過期鎖，
+# 過期接手：判斷過期與移除之間有時間差，兩個等待者可能同時看到同一個過期鎖，
 # 先拿到系統級互斥鎖再重讀鎖檔；token 已變（別人剛接手）就不刪。互斥鎖只在讀取／刪除與
-# CreateNew 之間持有，建立本身的原子性仍靠 CreateNew。
+# CreateNew 之間持有，建立本身的原子性仍靠 CreateNew。釋放與接手都要在拿到互斥鎖後才動
+# 鎖檔；拿不到就保留所有權狀態，交給下一次呼叫重試。
 $script:GpuLockPath = Join-Path $PSScriptRoot 'GPU_BUSY'
 $script:GpuLockMutexName = 'Global\DenseX-GpuLock-File'
+$script:GpuLockMutexWaitMs = 30000
+$script:GpuLockWatchReadyMs = 20000
 $script:GpuLockRetrySeconds = 20
 $script:GpuProcs = 'llama-server', 'llama-perplexity', 'llama-cli', 'llama-bench', 'test-backend-ops', 'tbo_*', 'ppl_*', 'server_*'
 
@@ -52,7 +55,7 @@ function Read-GpuLock {
     if (!(Test-Path $script:GpuLockPath)) { return $null }
     $h = @{}
     foreach ($l in (Get-Content $script:GpuLockPath -ErrorAction SilentlyContinue)) { if ($l -match '^(\w+)=(.*)$') { $h[$Matches[1]] = $Matches[2] } }
-    if (!$h.owner) { $h.legacy = (Get-Content $script:GpuLockPath -Raw) }   # old free-text lock from an older script
+    if (!$h.owner) { $h.legacy = (Get-Content $script:GpuLockPath -Raw -ErrorAction SilentlyContinue) }   # old free-text lock from an older script
     return $h
 }
 
@@ -61,7 +64,7 @@ function Enter-GpuLockMutex {
     $owned = $false
     try {
         # 前一個持有人被強制結束時會留下被放棄的互斥鎖；仍算取得。
-        try { $owned = $m.WaitOne(30000) } catch [Threading.AbandonedMutexException] { $owned = $true }
+        try { $owned = $m.WaitOne([int]$script:GpuLockMutexWaitMs) } catch [Threading.AbandonedMutexException] { $owned = $true }
     } catch {
         $m.Dispose(); throw
     }
@@ -78,11 +81,16 @@ function Remove-StaleGpuLock($Expected) {
     # 只有「現在讀到的鎖仍與判斷過期時同一個 token」才刪；回傳是否真的刪掉。
     $mh = Enter-GpuLockMutex
     try {
-        if (!$mh.Owned) { return $false }
-        $now = Read-GpuLock
+        if (!$mh.Owned) { Write-Warning 'GPU 鎖互斥鎖取得逾時，這次不接手'; return $false }
+        try { $now = Read-GpuLock } catch { Write-Warning "讀取 GPU_BUSY 失敗，這次不接手：$($_.Exception.Message)"; return $false }
         if (!$now -or $now.token -ne $Expected.token) { return $false }
-        Remove-Item -LiteralPath $script:GpuLockPath -ErrorAction SilentlyContinue
-        return $true
+        try {
+            Remove-Item -LiteralPath $script:GpuLockPath -ErrorAction Stop
+        } catch {
+            Write-Warning "移除過期 GPU_BUSY 失敗：$($_.Exception.Message)"
+            return $false
+        }
+        return !(Test-Path -LiteralPath $script:GpuLockPath)
     } finally {
         Exit-GpuLockMutex $mh
     }
@@ -127,18 +135,24 @@ function Enter-GpuLock([string]$Owner, [string]$What = '', [switch]$Wait, [int]$
                     $job = ''
                     if ($HolderPid -ne 0) {
                         $job = "Global\DenseX-GpuLock-$token"
-                        $ready = [Threading.EventWaitHandle]::new($false, 'ManualReset', "$job-ready")
+                        $watch = $null
                         try {
                             $watch = Start-Process (Join-Path $PSHOME 'pwsh.exe') -WindowStyle Hidden -PassThru -ErrorAction Stop -ArgumentList @(
                                 '-NoProfile', '-File', "`"$PSScriptRoot\gpu_lock_watch.ps1`"",
                                 '-JobName', $job, '-HolderPid', $HolderPid,
                                 '-LockPath', "`"$script:GpuLockPath`"", '-Token', $token
                             )
-                            while (!$ready.WaitOne(100)) {
-                                if ($watch.HasExited) { throw 'GPU 程序樹監看者啟動失敗' }
+                            $sw = [Diagnostics.Stopwatch]::StartNew()
+                            $event = [Threading.EventWaitHandle]::new($false, 'ManualReset', "$job-ready")
+                            try {
+                                while (!$event.WaitOne(100)) {
+                                    if ($watch.HasExited) { throw 'GPU 程序樹監看者啟動失敗' }
+                                    if ($sw.ElapsedMilliseconds -ge $script:GpuLockWatchReadyMs) { throw 'GPU 程序樹監看者啟動逾時' }
+                                }
+                            } finally {
+                                $event.Dispose()
                             }
                         } finally {
-                            $ready.Dispose()
                             if ($watch) { $watch.Dispose() }
                         }
                     }
@@ -163,21 +177,39 @@ function Enter-GpuLock([string]$Owner, [string]$What = '', [switch]$Wait, [int]$
 function Exit-GpuLock {
     if (!$script:GpuLockMine) { return }
     # 讀取與刪除之間可能有別的等待者接手，所以在同一個互斥鎖裡重讀再刪。
+    # 拿不到互斥鎖就不動鎖檔：保留 token 與「我的鎖」狀態，讓呼叫端之後能重試。
     $mh = Enter-GpuLockMutex
+    $released = $false
     try {
+        if (!$mh.Owned) {
+            Write-Warning 'GPU 鎖互斥鎖取得逾時；保留 GPU_BUSY 與所有權狀態，稍後可重試釋放'
+            return
+        }
         $h = Read-GpuLock
-        if ($h -and $h.token -eq $script:GpuLockToken) {
+        if (!$h) {
+            $released = $true                     # 鎖檔已不存在，沒有東西可釋放
+        } elseif ($h.token -ne $script:GpuLockToken) {
+            Write-Warning "GPU_BUSY now belongs to $($h.owner), not removing it"
+            $released = $true                     # 所有權已不是我的
+        } else {
             . "$PSScriptRoot\gpu_lock_job.ps1"
             if ($h.job -and [DenseX.GpuLockJob]::ActiveProcesses($h.job) -ne 1) {
                 Write-Warning 'GPU 子程序仍在執行，保留 GPU_BUSY，待整棵程序樹結束後接手'
             } else {
-                Remove-Item -LiteralPath $script:GpuLockPath -ErrorAction SilentlyContinue
+                try {
+                    Remove-Item -LiteralPath $script:GpuLockPath -ErrorAction Stop
+                } catch {
+                    Write-Warning "移除 GPU_BUSY 失敗，保留所有權狀態以便重試：$($_.Exception.Message)"
+                    return
+                }
+                $released = !(Test-Path -LiteralPath $script:GpuLockPath)
+                if (!$released) { Write-Warning 'GPU_BUSY 仍存在，保留所有權狀態以便重試' }
             }
         }
-        elseif ($h) { Write-Warning "GPU_BUSY now belongs to $($h.owner), not removing it" }
     } finally {
         Exit-GpuLockMutex $mh
     }
+    if (!$released) { return }
     $script:GpuLockMine = $false
     if ($env:DENSEX_GPU_LOCK_TOKEN -eq $script:GpuLockToken) { Remove-Item Env:DENSEX_GPU_LOCK_TOKEN -ErrorAction SilentlyContinue }
 }
