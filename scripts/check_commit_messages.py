@@ -17,6 +17,7 @@ docs/densex/rules/CODE_STYLE.md「公開 repo 的內容」）。這個腳本由 
 """
 import argparse
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -35,12 +36,13 @@ FORBIDDEN = [
         r"(?:https?://)?(?:claude\.ai/(?:share|code|chat)/|chatgpt\.com/(?:share|c)/|chat\.openai\.com/(?:share|c)/)",
         re.IGNORECASE)),
     ("private workspace path", re.compile(r"(?i)\b[gd]:[\\/]+(?:InferenceReaserch|AgentCoding)\b")),
-    # 任何磁碟機根目錄的絕對路徑（C:\Program Files\…、E:\build\out、D:/x）。
+    # 任何磁碟機根目錄的絕對路徑（C:\Program Files\… 這種含空白的也要算；E:\build\out、D:/x）。
     ("absolute windows path", re.compile(r"(?i)\b[A-Z]:[\\/]+[^\s\\/]+(?:[\\/]|$)")),
+    ("absolute windows path with spaces", re.compile(r"(?i)\b[A-Z]:[\\/][^\r\n\"'|<>]*\.[A-Za-z0-9]{1,6}\b")),
     # Linux／macOS 家目錄（/home/alice/x、/root/x、/Users/me/x）。
     ("posix home path", re.compile(r"(?i)(?:^|[\s\"'=(])/(?:home|root|Users)/[^\s/]+")),
-    # WSL 掛載路徑（/mnt/g/…）。
-    ("WSL mount path", re.compile(r"(?i)/mnt/[a-z]/")),
+    # WSL 掛載路徑（/mnt/g/…）；網址裡的 /mnt/d/ 不算（前面必須是空白、引號或行首）。
+    ("WSL mount path", re.compile(r"(?i)(?:^|[\s\"'=( ])/mnt/[a-z]/")),
 ]
 
 
@@ -54,7 +56,7 @@ def git(args, repo):
 
 def commits_in_range(repo, rev_range):
     """rev-list 表示法（例如 origin/main..HEAD）範圍內的 [(sha, 完整訊息)]。"""
-    spec = rev_range.split()
+    spec = shlex.split(rev_range)
     out = git(["log", "--format=%H%x1f%B%x1e", *spec], repo)
     commits = []
     for record in out.split("\x1e"):
@@ -74,10 +76,10 @@ def check_message(message):
         for reason, pattern in FORBIDDEN:
             if pattern.search(line):
                 key = (reason, line.strip())
-                if key in seen:
-                    continue
-                seen.add(key)
-                hits.append((reason, lineno))
+                if key not in seen:
+                    seen.add(key)
+                    hits.append((reason, lineno))
+                break
     return hits
 
 

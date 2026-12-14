@@ -23,11 +23,11 @@ foreach ($src in Get-ChildItem -LiteralPath (Join-Path $Repo '.githooks') -File)
             # 別人的 hook：保留成 <name>.local，pre-push 會先叫用它，不會被蓋掉。
             $local = "$dst.local"
             if (Test-Path -LiteralPath $local) {
-                Write-Warning "既有 $($src.Name) 與 $($src.Name).local 都存在；保留 .local 並以新版取代，兩個都會執行"
-            } else {
-                Move-Item -LiteralPath $dst -Destination $local
-                Write-Host "kept existing hook as $($src.Name).local (chained before the new hook)"
+                # 兩個都不是本專案的 hook：再覆蓋會讓其中一個保護消失，交回人處理。
+                throw "both $($src.Name) and $($src.Name).local exist and $($src.Name) is not this project's hook; resolve manually (refusing to overwrite)"
             }
+            Move-Item -LiteralPath $dst -Destination $local
+            Write-Host "kept existing hook as $($src.Name).local (chained before the new hook)"
         }
     }
     Copy-Item -LiteralPath $src.FullName -Destination $dst -Force
