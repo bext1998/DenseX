@@ -56,30 +56,39 @@ def _line(text, pat):
 def _states(expr):
     """回傳 (未設定, =1, =0) 三種環境值下的結果，只支援現有表達式形狀。
 
-    解析不了就拋 ValueError，不猜。三態是閘門要的語意：預設值本身（未設定）與
-    「明確打開／明確關閉」必須看得出來，只記 default 無法區分「預設開」和「無法關」。
+    比對的是完整表達式（變數名用反向參照綁定），不是子字串：任何字元層級的改寫都
+    解析失敗，而不是沿用舊的三態。解析不了就拋 ValueError，不猜。
     """
     e = " ".join(expr.split())
-    if "== nullptr || atoi(" in e:
-        return (True, True, False)
-    if "!= nullptr && atoi(" in e:
-        return (False, True, False)
-    if "== nullptr ? -1" in e:
-        return (-1, 1, 0)
-    if "!= nullptr ? atoi(" in e and ": -1" in e:
-        return (-1, 1, 0)
-    if "!= nullptr ? std::string(" in e and ": std::string()" in e:
-        return ("", "1", "0")
-    if "!= nullptr ? (int64_t) atoll(" in e:
-        if ": (int64_t) 0" in e:
-            return (0, 1, 0)
-        m = re.search(r": \(int64_t\) (\d+)$", e)
+    for pattern, states in _STATE_PATTERNS:
+        m = pattern.fullmatch(e)
         if m:
-            return (int(m.group(1)), 1, 0)
-    # mmq.cu 的 static lambda：value 為 nullptr（未設定）或字串 "0" 才關閉。
-    if e.startswith("!(") and "value[0] == '0'" in e and "value[1] == '\\0'" in e:
-        return (True, True, False)
+            unset, one, zero = states
+            if unset is None:            # 常數由表達式本身決定（atoll 的第二個群組）
+                unset = int(m.group(2))
+            return (unset, one, zero)
     raise ValueError(f"cannot parse default expression: {expr!r}")
+
+
+# 每個形狀的完整表達式；(?P<v>…) 讓同一個變數名在整串裡保持一致。
+_ATOM = r"(?P<v>\w+)"
+_STATE_PATTERNS = [
+    # e.x = X == nullptr || atoi(X) != 0;           預設開，=0 關
+    (re.compile(rf"{_ATOM} == nullptr \|\| atoi\((?P=v)\) != 0"), (True, True, False)),
+    # e.x = X != nullptr && atoi(X) != 0[ ? 1 : 0]; 預設關
+    (re.compile(rf"{_ATOM} != nullptr && atoi\((?P=v)\) != 0(?: \? 1 : 0)?"), (False, True, False)),
+    # e.x = X == nullptr ? -1 : (atoi(X) != 0 ? 1 : 0)
+    (re.compile(rf"{_ATOM} == nullptr \? -1 : \(atoi\((?P=v)\) != 0 \? 1 : 0\)"), (-1, 1, 0)),
+    # e.x = X != nullptr ? atoi(X) : -1
+    (re.compile(rf"{_ATOM} != nullptr \? atoi\((?P=v)\) : -1"), (-1, 1, 0)),
+    # e.x = X != nullptr ? std::string(X) : std::string()
+    (re.compile(rf"{_ATOM} != nullptr \? std::string\((?P=v)\) : std::string\(\)"), ("", "1", "0")),
+    # e.x = X != nullptr ? (int64_t) atoll(X) : (int64_t) <constant>
+    (re.compile(rf"{_ATOM} != nullptr \? \(int64_t\) atoll\((?P=v)\) : \(int64_t\) 0"), (0, 1, 0)),
+    (re.compile(rf"{_ATOM} != nullptr \? \(int64_t\) atoll\((?P=v)\) : \(int64_t\) (\d+)"), (None, 1, 0)),
+    # mmq.cu 的 static lambda：value 為 nullptr（未設定）或字串 "0" 才關閉。
+    (re.compile(r"!\(value && value\[0\] == '0' && value\[1\] == '\\0'\)"), (True, True, False)),
+]
 
 
 def _default(expr):

@@ -49,6 +49,19 @@ class DensexEnvSnapshotTests(unittest.TestCase):
         self.assertIs(want["default"], True)
         self.assertEqual(want["file"], "ggml/src/ggml-cuda/mmq.cu")
 
+    def test_mutated_expression_is_not_silently_accepted(self):
+        """表達式改一點點（語意可能變）就必須解析失敗，不能沿用舊三態。"""
+        for expr in (
+            "!(value && value[0] == '0')",
+            "!(value && value[0] == '0' && value[1] == '\\0' && 1)",
+            "!(value && value[0] == '0' && value[1] == '\\0') || 1",
+            "fa_decode_mma == nullptr || atoi(fa_decode_mma) != 0 || 0",
+            "mmq_slots == nullptr",
+        ):
+            with self.subTest(expr=expr):
+                with self.assertRaises(ValueError):
+                    snap._states(expr)
+
     def test_check_command_passes(self):
         result = subprocess.run(
             [sys.executable, "-I", "-X", "utf8", "-B", str(HERE / "densex_env_snapshot.py"), "--check"],
