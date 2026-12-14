@@ -27,6 +27,8 @@ SNAPSHOT = ROOT / "scripts/densex_env_defaults.json"
 # field name in the struct -> source file (relative to the repo root)
 SITES = {
     "DENSEX_FA_DECODE_MMA": ("ggml/src/ggml-cuda/ggml-cuda.cu", "fa_decode_mma"),
+    # mmq.cu 用 static lambda 求值，沒有 e.<field> 指派；走 __return__ 形狀。
+    "DENSEX_HPLQ_MMQ": ("ggml/src/ggml-cuda/mmq.cu", "__return__"),
     "DENSEX_FA_DECODE_MMA_ADA": ("ggml/src/ggml-cuda/ggml-cuda.cu", "fa_decode_mma_ada"),
     "DENSEX_MMQ_SLOTS": ("ggml/src/ggml-cuda/ggml-cuda.cu", "mmq_slots"),
     "DENSEX_MMVQ_MAX": ("ggml/src/ggml-cuda/ggml-cuda.cu", "mmvq_max"),
@@ -51,46 +53,60 @@ def _line(text, pat):
     return None
 
 
-def _default(expr):
+def _states(expr):
+    """回傳 (未設定, =1, =0) 三種環境值下的結果，只支援現有表達式形狀。
+
+    解析不了就拋 ValueError，不猜。三態是閘門要的語意：預設值本身（未設定）與
+    「明確打開／明確關閉」必須看得出來，只記 default 無法區分「預設開」和「無法關」。
+    """
     e = " ".join(expr.split())
     if "== nullptr || atoi(" in e:
-        return True
-    if "!= nullptr && atoi(" in e and "? 1 : 0" in e:
-        return False
+        return (True, True, False)
     if "!= nullptr && atoi(" in e:
-        return False
-    if "!= nullptr ? atoi(" in e and ": -1" in e:
-        return -1
+        return (False, True, False)
     if "== nullptr ? -1" in e:
-        return -1
+        return (-1, 1, 0)
+    if "!= nullptr ? atoi(" in e and ": -1" in e:
+        return (-1, 1, 0)
     if "!= nullptr ? std::string(" in e and ": std::string()" in e:
-        return ""
-    if "!= nullptr ? (int64_t) atoll(" in e and ": (int64_t) 0" in e:
-        return 0
+        return ("", "1", "0")
     if "!= nullptr ? (int64_t) atoll(" in e:
+        if ": (int64_t) 0" in e:
+            return (0, 1, 0)
         m = re.search(r": \(int64_t\) (\d+)$", e)
         if m:
-            return int(m.group(1))
+            return (int(m.group(1)), 1, 0)
+    # mmq.cu 的 static lambda：value 為 nullptr（未設定）或字串 "0" 才關閉。
+    if e.startswith("!(") and "value[0] == '0'" in e and "value[1] == '\\0'" in e:
+        return (True, True, False)
     raise ValueError(f"cannot parse default expression: {expr!r}")
+
+
+def _default(expr):
+    return _states(expr)[0]
+
+
+def _site_expr(root, name, rel, field):
+    """從來源檔讀出某個開關的預設值表達式。"""
+    path = root / rel
+    text = path.read_text(encoding="utf-8")
+    if f'getenv("{name}")' not in text:
+        raise ValueError(f"{name}: getenv not found in {rel}")
+    if field == "__return__":
+        m = re.search(rf'getenv\("{name}"\)[\s\S]{{0,400}}?^\s*return\s+(.+?);', text, re.MULTILINE)
+        if not m:
+            raise ValueError(f"{name}: return expression not found in {rel}")
+        return m.group(1).strip()
+    line = _line(text, rf"\be\.{re.escape(field)}\s*=")
+    if line is None:
+        raise ValueError(f"{name}: assignment e.{field} not found in {rel}")
+    return line.split("=", 1)[1].strip().rstrip(";")
 
 
 def read_defaults(root=ROOT):
     out = {}
     for name, (rel, field) in SITES.items():
-        path = root / rel
-        text = path.read_text(encoding="utf-8")
-        if f'getenv("{name}")' not in text:
-            raise ValueError(f"{name}: getenv not found in {rel}")
-        if field == "__return__":
-            m = re.search(rf'getenv\("{name}"\)[\s\S]{{0,400}}?^\s*return\s+(.+?);', text, re.MULTILINE)
-            if not m:
-                raise ValueError(f"{name}: return expression not found in {rel}")
-            expr = m.group(1).strip()
-        else:
-            line = _line(text, rf"\be\.{re.escape(field)}\s*=")
-            if line is None:
-                raise ValueError(f"{name}: assignment e.{field} not found in {rel}")
-            expr = line.split("=", 1)[1].strip().rstrip(";")
+        expr = _site_expr(root, name, rel, field)
         out[name] = {
             "default": _default(expr),
             "field": field,
@@ -113,6 +129,15 @@ def read_defaults(root=ROOT):
             found |= set(re.findall(r'getenv\("(DENSEX_[A-Z0-9_]+)"\)', path.read_text(encoding="utf-8", errors="replace")))
     if found != set(SITES):
         raise ValueError(f"switch set changed: missing={sorted(set(SITES) - found)} new={sorted(found - set(SITES))}")
+    return out
+
+
+def read_default_states(root=ROOT):
+    """每個開關在未設定／=1／=0 三種環境值下的結果（供測試核對開關語意）。"""
+    out = {}
+    for name, (rel, field) in SITES.items():
+        unset, one, zero = _states(_site_expr(root, name, rel, field))
+        out[name] = {"unset": unset, "1": one, "0": zero}
     return out
 
 

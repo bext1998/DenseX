@@ -7,6 +7,12 @@
       "file": "ggml/src/ggml-cuda/ggml-cuda.cu",
       "expr": "fa_decode_mma == nullptr || atoi(fa_decode_mma) != 0"
     },
+    "DENSEX_HPLQ_MMQ": {
+      "default": true,
+      "field": "__return__",
+      "file": "ggml/src/ggml-cuda/mmq.cu",
+      "expr": "!(value && value[0] == '0' && value[1] == '\\0')"
+    },
     "DENSEX_FA_DECODE_MMA_ADA": {
       "default": false,
       "field": "fa_decode_mma_ada",

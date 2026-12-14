@@ -31,6 +31,9 @@ jobs:
       - name: DENSEX env-default snapshot
         run: python scripts/densex_env_snapshot.py --check
 
+      - name: DENSEX env-default snapshot tests
+        run: python scripts/test_densex_env_snapshot.py
+
       - name: Configure (CPU only)
         run: >
           cmake -S . -B build -G "Visual Studio 17 2022" -A x64
