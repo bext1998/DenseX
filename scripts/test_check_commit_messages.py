@@ -78,6 +78,13 @@ class CommitMessageTests(unittest.TestCase):
                 self.assertEqual(p.returncode, 1, p.stdout)
                 self.assertIn(reason, p.stdout)
 
+    def test_mentioning_the_trailer_name_is_not_a_leak(self):
+        """句子裡提到這個 trailer 名稱（沒有 URL、不是獨立 trailer 列）不算違規。"""
+        self.commit("docs: explain why the private session trailer is forbidden\n\n"
+                    "The rule names the Claude-Session line; do not add one to a commit.")
+        p = run(self.repo, "--range", "HEAD")
+        self.assertEqual(p.returncode, 0, p.stdout)
+
     def test_range_limits_what_is_checked(self):
         bad = self.commit("engine: x\n\nClaude-Session: https://claude.ai/code/session_bad")
         self.commit("engine: clean follow-up")

@@ -29,8 +29,10 @@ DEFAULT_RANGE = "HEAD --not --remotes"
 MAX_DETAIL_LINES = 40
 
 # (reason, pattern) - matched per line of the full message, case-insensitive where it matters.
+# The trailer is a line that *starts* with the token (git trailers live on their own line); a
+# sentence that merely names the token is not a leak by itself, but a session URL anywhere is.
 FORBIDDEN = [
-    ("private session trailer", re.compile(r"Claude-Session\s*:", re.IGNORECASE)),
+    ("private session trailer", re.compile(r"^\s*Claude-Session\s*:", re.IGNORECASE)),
     ("private session URL", re.compile(
         r"(?:https?://)?(?:claude\.ai/(?:share|code|chat)/|chatgpt\.com/(?:share|c)/|chat\.openai\.com/(?:share|c)/)",
         re.IGNORECASE)),
