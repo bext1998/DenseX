@@ -98,11 +98,13 @@ try {
     }
     S '2 CPU context-state tests OK (default, deferred off)'
 
-    # 2b. CPU ctest allowlist (#76): the 37 upstream + DenseX unit tests that pass in a CPU-only build (sampling,
-    #     grammar, gguf, chat, draft-kv-window, kv-storage-contract, mtp-seq-nmax, gdn-deferred...). About 20 s with a
-    #     warm build\cpu-tests; the first run builds it (about 2 min). run_cpu_tests.ps1 fails on any build error,
-    #     unknown list entry, skipped test or count mismatch; exit 0 only on CPU_TESTS_PASS.
-    pwsh -NoProfile -File "$b\run_cpu_tests.ps1" -List "$b\cpu_tests_allowlist.txt" -Name $Name $(if ($Src) { @('-Src', $Src) }) *> "$out\cpu_tests.log"
+    # 2b. CPU ctest allowlist (#76): the upstream + DenseX unit tests that pass in a CPU-only build (sampling,
+    #     grammar, gguf, chat, draft-kv-window, kv-storage-contract, mtp-seq-nmax, gdn-deferred, late-system...).
+    #     About 20 s with a warm build\cpu-tests; the first run builds it (about 2 min). The list is
+    #     tests\densex-ci-tests.txt - the same file CI runs, so local and CI ranges cannot drift apart; the count is
+    #     whatever that file says (no hardcoded number here). run_cpu_tests.ps1 fails on any build error, unknown
+    #     list entry, skipped test or count mismatch; exit 0 only on CPU_TESTS_PASS.
+    pwsh -NoProfile -File "$b\run_cpu_tests.ps1" -List (Join-Path $dx 'tests\densex-ci-tests.txt') -Name $Name $(if ($Src) { @('-Src', $Src) }) *> "$out\cpu_tests.log"
     if ($LASTEXITCODE -ne 0) { Fail "cpu tests failed rc=$LASTEXITCODE (see $out\cpu_tests.log)" }
     S "2b CPU ctest allowlist OK ($(((Select-String -Path "$out\cpu_tests.log" -Pattern 'totals:' | Select-Object -Last 1).Line -replace '.*totals: ', '')))"
 

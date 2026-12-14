@@ -4,7 +4,9 @@
 # test-tokenizer-0-qwen35 passes on CPU but its vocab is actually Qwen2, so
 # test-tokenizer-0-qwen38 is the one that covers the real Qwen 3.8 tokenizer (the other tokenizer tests pass too
 # but are not listed here yet).
-# Regenerate with run_cpu_tests.ps1 after any change.
+# This file is the single authoritative CPU test list: CI runs it and bench/regress.ps1 layer 2b passes it to
+# bench/run_cpu_tests.ps1 -List, so a local run covers exactly the CI set. Regenerate with run_cpu_tests.ps1 after
+# any change.
 test-unicode
 test-sampling
 test-reasoning-budget

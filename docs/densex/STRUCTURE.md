@@ -83,7 +83,7 @@ factory 在 `src/llama-model.cpp:46` 的 `llama_model_mapping()`：只建 `qwen3
 
 `ls tests` 76 個項目、實際檔案 105 個（C++ 測試、資產與子目錄）。
 
-- CI 的 allowlist 是 `tests/densex-ci-tests.txt`（40 項，CI 會檢查沒有重複）；它與 `bench/cpu_tests_allowlist.txt`（39 項）只差 `test-qwen38-late-system`（只在 CI 清單；2026-12-01 用 `Compare-Object` 核對）。
+- CPU 測試的清單只有一份：`tests/densex-ci-tests.txt`（CI 會檢查沒有重複）。CI 與 `bench/regress.ps1` 第 2b 層都讀它，所以本機與 CI 跑的是同一組案例；不再另外維護 `bench/` 下的第二份清單。
 - `test-llama-archs`：產生 qwen35 dummy 模型；`test-llama-context`：用 dummy 跑 context 測試（CI 的後三個步驟，default 與 `DENSEX_GDN_DEFERRED=0` 各一次）。
 - `tests/test-metal-graph-optimize.cpp` 檔案保留，但沒有 CMake 條件會建它（#86 Phase 4 刪掉 Metal gate，`bench/run_cpu_tests.ps1` 本來就把它排除）。
 - 規則：不刪測試、不降門檻、不改 golden（`AGENTS.md` 基本規則 3）。
