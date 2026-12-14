@@ -94,14 +94,15 @@ try {
 
     # 2. CPU llama_context 狀態測試（Qwen35 dummy 模型，deferred 預設與關閉各一次）。
     #    run_ctxtest.ps1 只有在模型產生與兩次測試都 rc=0 時才 exit 0，並把本次 run 的逐步離開碼
-    #    以 run=<runId> 追加到 ctxtest/rc.txt、runId 寫在 ctxtest/last_run.txt。這裡只認「本次 run」
-    #    的那一段，所以舊紀錄不會讓新的一次誤判通過，也不會被新的一次蓋掉。
+    #    以 run=<runId> 追加到 ctxtest/rc.txt；runId 以 CTXTEST_RUN_ID=<id> 印在它自己的 stdout。
+    #    這裡只讀「這次呼叫的 log」裡的那個 runId 段落，不用共用的指標檔，所以並行同名時不會借用別人證據。
     $ctx = Join-Path $DenseXResultsDir "ctxtest$(if ($Name -ne 'sm86') { "-$Name" })"
     pwsh -NoProfile -File "$b\run_ctxtest.ps1" -Name $Name $(if ($Src) { @('-Src', $Src) }) *> "$out\ctxtest.log"
     $ctxRc = $LASTEXITCODE
     if ($ctxRc -ne 0) { Fail "ctxtest script failed (rc=$ctxRc, see $out\ctxtest.log)" }
-    $ctxRun = if (Test-Path "$ctx\last_run.txt") { (Get-Content "$ctx\last_run.txt" -Raw).Trim() } else { '' }
-    if (!$ctxRun) { Fail "ctxtest wrote no last_run.txt (see $ctx\rc.txt)" }
+    $idLine = Select-String -Path "$out\ctxtest.log" -Pattern '^CTXTEST_RUN_ID=(\S+)$' | Select-Object -Last 1
+    if (!$idLine) { Fail "ctxtest printed no CTXTEST_RUN_ID (see $out\ctxtest.log)" }
+    $ctxRun = $idLine.Matches[0].Groups[1].Value
     $ctxLines = @(Get-Content "$ctx\rc.txt" | Where-Object { $_ -match "^run=$([regex]::Escape($ctxRun))\s" })
     if (!($ctxLines -match ' CTXTEST_FINISHED$')) { Fail "ctxtest run $ctxRun did not reach CTXTEST_FINISHED" }
     if (!($ctxLines -match ' gen rc=0( |$)')) { Fail "ctxtest run $ctxRun model generation rc is not 0" }
