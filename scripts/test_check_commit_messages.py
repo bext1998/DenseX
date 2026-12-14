@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parent / "check_commit_messages.py"
+HOOK = SCRIPT.parents[1] / ".githooks" / "pre-push"
 
 
 def run(repo, *args):
@@ -54,20 +55,26 @@ class CommitMessageTests(unittest.TestCase):
         self.assertEqual(p.returncode, 1, p.stdout)
         self.assertIn("private session trailer", p.stdout)
         self.assertIn(sha[:12], p.stdout)
+        # 診斷不重印訊息內容，避免日誌又留一份私人資訊。
+        self.assertNotIn("session_abc", p.stdout)
 
     def test_session_url_without_trailer_blocks(self):
         self.commit("engine: y\n\nContext: https://chatgpt.com/share/abc-123")
         p = run(self.repo, "--range", "HEAD")
         self.assertEqual(p.returncode, 1, p.stdout)
         self.assertIn("private session URL", p.stdout)
-        self.assertIn("chatgpt.com", p.stdout)
+        self.assertNotIn("chatgpt.com", p.stdout)
 
     def test_local_paths_block(self):
         cases = {
             "bench: note D:\\AgentCoding\\DenseX\\bench": "private workspace path",
             "bench: note G:\\InferenceReaserch\\.tmp": "private workspace path",
-            "bench: home C:\\Users\\tiger\\.cache": "user home path",
+            "bench: home C:\\Users\\tiger\\.cache": "absolute windows path",
             "bench: wsl /mnt/g/InferenceReaserch": "WSL mount path",
+            "bench: other drive E:\\build\\out": "absolute windows path",
+            "bench: forward slashes D:/work/file.txt": "absolute windows path",
+            "bench: linux home /home/alice/project/x": "posix home path",
+            "bench: mac home /Users/me/x": "posix home path",
         }
         for message, reason in cases.items():
             with self.subTest(message=message):
@@ -77,6 +84,12 @@ class CommitMessageTests(unittest.TestCase):
                 p = run(self.repo, "--range", "HEAD")
                 self.assertEqual(p.returncode, 1, p.stdout)
                 self.assertIn(reason, p.stdout)
+
+    def test_urls_are_not_mistaken_for_local_paths(self):
+        """ssh:// 與網址裡的 /home/ 不是本機絕對路徑。"""
+        self.commit("bench: fetch from ssh://git@example.com/home/project and https://example.com/a/b")
+        p = run(self.repo, "--range", "HEAD")
+        self.assertEqual(p.returncode, 0, p.stdout)
 
     def test_mentioning_the_trailer_name_is_not_a_leak(self):
         """句子裡提到這個 trailer 名稱（沒有 URL、不是獨立 trailer 列）不算違規。"""
@@ -98,6 +111,33 @@ class CommitMessageTests(unittest.TestCase):
         outside.mkdir()
         p = run(outside, "--range", "HEAD")
         self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+
+    def test_hook_scans_commits_first_published_to_the_destination_remote(self):
+        """新分支只看目的遠端：在某個私人遠端出現過的 commit，第一次推公開遠端時仍要檢查。"""
+        import shutil
+
+        td = Path(self.td.name)
+        pub, priv = td / "pub.git", td / "priv.git"
+        for bare in (pub, priv):
+            subprocess.run(["git", "init", "--bare", "-q", str(bare)], capture_output=True)
+        self.git("checkout", "-q", "-b", "main")
+        self.commit("engine: clean base")
+        self.git("remote", "add", "priv", str(priv))
+        self.git("remote", "add", "pub", str(pub))
+        self.git("push", "-q", "priv", "main")
+        self.commit("engine: private branch only\n\nClaude-Session: https://claude.ai/code/session_x")
+        self.git("push", "-q", "priv", "main")
+        (self.repo / "scripts").mkdir()
+        shutil.copyfile(SCRIPT, self.repo / "scripts" / SCRIPT.name)
+        (self.repo / ".githooks").mkdir()
+        shutil.copyfile(HOOK, self.repo / ".githooks" / HOOK.name)
+        self.git("config", "core.hooksPath", ".githooks")
+        p = subprocess.run(["git", "-C", str(self.repo), "push", "pub", "main"],
+                           capture_output=True, encoding="utf-8", errors="replace", timeout=120)
+        out = p.stdout + p.stderr
+        self.assertNotEqual(p.returncode, 0, out)
+        self.assertIn("private session trailer", out)
+        self.assertNotIn("session_x", out)
 
 
 if __name__ == "__main__":

@@ -1,21 +1,19 @@
 #!/usr/bin/env python3
-"""Check commit messages that are about to become public.
+"""檢查即將公開的 commit 訊息。
 
-The DenseX repository is public: commit messages must not carry private session
-metadata or private workspace paths (see AGENTS.md rule 12 and
-docs/densex/rules/CODE_STYLE.md "內容"). This checker is wired into the pre-push
-hook (.githooks/pre-push) so a violation is refused before it is published; CI or
-a manual review can run it with an explicit range too.
+DenseX 是公開 repo：commit 訊息不帶私人工作階段資訊或本機絕對路徑（AGENTS.md 第 12 條、
+docs/densex/rules/CODE_STYLE.md「公開 repo 的內容」）。這個腳本由 pre-push hook
+（.githooks/pre-push）在推送前呼叫，CI 或人工覆核也可以指定範圍執行。
 
-usage:
-  python scripts/check_commit_messages.py                     # commits not on origin
+用法：
+  python scripts/check_commit_messages.py                     # 不在任何遠端上的 commit
   python scripts/check_commit_messages.py --range origin/main..HEAD
-  python scripts/check_commit_messages.py --range "HEAD --not --remotes=origin"
+  python scripts/check_commit_messages.py --range "HEAD --not --remotes=github"
 
-Exit codes: 0 = clean, 1 = at least one forbidden line, 2 = git/usage error.
+離開碼：0 = 乾淨，1 = 至少一行違規，2 = git／用法錯誤。
 
-Only metadata is inspected (git log output); no working-tree file is read or
-written, and existing history is never rewritten.
+只讀 git log 的輸出，不讀寫工作樹檔案，也不會改寫既有歷史。命中時只印 commit、
+行號與違規規則，不重印訊息內容，避免終端紀錄又留一份私人資訊。
 """
 import argparse
 import re
@@ -28,17 +26,21 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_RANGE = "HEAD --not --remotes"
 MAX_DETAIL_LINES = 40
 
-# (reason, pattern) - matched per line of the full message, case-insensitive where it matters.
-# The trailer is a line that *starts* with the token (git trailers live on their own line); a
-# sentence that merely names the token is not a leak by itself, but a session URL anywhere is.
+# (原因, 樣式)：逐行比對整份訊息。
+# trailer 只認「行首」的寫法（git trailer 本來就自成一行）；句子裡提到名稱不算洩漏，
+# 但任何地方出現工作階段網址都算。
 FORBIDDEN = [
     ("private session trailer", re.compile(r"^\s*Claude-Session\s*:", re.IGNORECASE)),
     ("private session URL", re.compile(
         r"(?:https?://)?(?:claude\.ai/(?:share|code|chat)/|chatgpt\.com/(?:share|c)/|chat\.openai\.com/(?:share|c)/)",
         re.IGNORECASE)),
     ("private workspace path", re.compile(r"(?i)\b[gd]:[\\/]+(?:InferenceReaserch|AgentCoding)\b")),
-    ("user home path", re.compile(r"(?i)\b[cd]:[\\/]+Users[\\/]")),
-    ("WSL mount path", re.compile(r"(?i)/mnt/[cdg]/")),
+    # 任何磁碟機根目錄的絕對路徑（C:\Program Files\…、E:\build\out、D:/x）。
+    ("absolute windows path", re.compile(r"(?i)\b[A-Z]:[\\/]+[^\s\\/]+(?:[\\/]|$)")),
+    # Linux／macOS 家目錄（/home/alice/x、/root/x、/Users/me/x）。
+    ("posix home path", re.compile(r"(?i)(?:^|[\s\"'=(])/(?:home|root|Users)/[^\s/]+")),
+    # WSL 掛載路徑（/mnt/g/…）。
+    ("WSL mount path", re.compile(r"(?i)/mnt/[a-z]/")),
 ]
 
 
@@ -51,7 +53,7 @@ def git(args, repo):
 
 
 def commits_in_range(repo, rev_range):
-    """[(sha, full message)] for a rev-list expression such as origin/main..HEAD."""
+    """rev-list 表示法（例如 origin/main..HEAD）範圍內的 [(sha, 完整訊息)]。"""
     spec = rev_range.split()
     out = git(["log", "--format=%H%x1f%B%x1e", *spec], repo)
     commits = []
@@ -75,7 +77,7 @@ def check_message(message):
                 if key in seen:
                     continue
                 seen.add(key)
-                hits.append((reason, lineno, line.strip()[:160]))
+                hits.append((reason, lineno))
     return hits
 
 
@@ -83,7 +85,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--repo", default=str(ROOT))
     ap.add_argument("--range", default=DEFAULT_RANGE,
-                    help=f"git rev-list expression (default: {DEFAULT_RANGE!r})")
+                    help=f"git rev-list 表示法（預設 {DEFAULT_RANGE!r}）")
     args = ap.parse_args()
     repo = Path(args.repo).resolve()
     if not (repo / ".git").exists() and not (repo / ".git").is_file():
@@ -98,16 +100,15 @@ def main():
     bad = 0
     shown = 0
     for sha, message in commits:
-        subject = message.splitlines()[0].strip() if message.strip() else "(no subject)"
-        for reason, lineno, line in check_message(message):
+        for reason, lineno in check_message(message):
             bad += 1
             if shown < MAX_DETAIL_LINES:
-                print(f"[commit-msg] BLOCK {sha[:12]} {subject}: {reason} (line {lineno}): {line}")
+                print(f"[commit-msg] BLOCK {sha[:12]} line {lineno}: {reason}")
                 shown += 1
     if bad:
         if bad > shown:
-            print(f"[commit-msg] ... {bad - shown} more forbidden line(s) not shown")
-        print(f"[commit-msg] BLOCK ({bad} forbidden line(s)); "
+            print(f"[commit-msg] ... {bad - shown} more violation(s) not shown")
+        print(f"[commit-msg] BLOCK ({bad} violation(s)); "
               f"rewrite the message before pushing (do not rewrite published history)")
         return 1
     print("[commit-msg] PASS no private session metadata or local paths")
