@@ -29,6 +29,7 @@
 - **不寫 agent 署名與日期**：不寫 `(Claude 2026-11-11)`、`Codex:`。誰在何時改的，看 `git log`／`git blame`。
 - **不引用私有工作區的東西**：私有研究工作區的檔名與報告（例如 `*_REPORT.md`）、暫存 worktree 名稱、內部待決策編號、本機絕對路徑。公開 issue 編號可以引用（`#94`）。
 - **commit 訊息**：不加 `Claude-Session:` 這類指向私人對話的 trailer；`Co-Authored-By` 可以保留。
+- **推送前檢查**：`.githooks/pre-push` 會呼叫 `scripts/check_commit_messages.py`，擋下含 `Claude-Session:`、私人工作階段網址或本機絕對路徑的訊息（只檢查還沒在任何遠端上的 commit，不改寫既有歷史）。每個 clone 安裝一次：`pwsh -File scripts/install_git_hooks.ps1`（只複製 hook，不改 `core.hooksPath`）。
 - **既有內容**：修改到某段時順手清掉；整批清理另開 issue，用獨立 commit 處理。
 
 ## 程式結構

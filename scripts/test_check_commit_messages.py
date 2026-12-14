@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""scripts/check_commit_messages.py 的測試（暫存 git repo，CPU only）。
+
+驗證：乾淨訊息放行、`Claude-Session:` trailer／私人工作階段網址／本機絕對路徑（含
+Windows 磁碟路徑、WSL 掛載路徑、JSON 雙反斜線）擋下、範圍外的舊 commit 不影響，以及
+非 git 目錄回傳 2。
+"""
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parent / "check_commit_messages.py"
+
+
+def run(repo, *args):
+    return subprocess.run([sys.executable, "-I", "-X", "utf8", "-B", str(SCRIPT), "--repo", str(repo), *args],
+                          capture_output=True, encoding="utf-8", errors="replace", timeout=120)
+
+
+class CommitMessageTests(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.repo = Path(self.td.name)
+        self.git("init", "-q")
+        self.git("config", "user.email", "t@example.com")
+        self.git("config", "user.name", "tester")
+
+    def tearDown(self):
+        self.td.cleanup()
+
+    def git(self, *args):
+        result = subprocess.run(["git", "-C", str(self.repo), *args], capture_output=True,
+                                encoding="utf-8", errors="replace")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def commit(self, message):
+        (self.repo / "a.txt").write_text(message, encoding="utf-8")
+        self.git("add", "a.txt")
+        self.git("commit", "-q", "-m", message)
+        return self.git("rev-parse", "HEAD").strip()
+
+    def test_clean_message_passes(self):
+        self.commit("engine: add a switch\n\nWhy: 3% faster on sm86 at 4K depth.")
+        p = run(self.repo, "--range", "HEAD")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("PASS", p.stdout)
+
+    def test_session_trailer_blocks(self):
+        sha = self.commit("engine: x\n\nClaude-Session: https://claude.ai/code/session_abc")
+        p = run(self.repo, "--range", "HEAD")
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn("private session trailer", p.stdout)
+        self.assertIn(sha[:12], p.stdout)
+
+    def test_session_url_without_trailer_blocks(self):
+        self.commit("engine: y\n\nContext: https://chatgpt.com/share/abc-123")
+        p = run(self.repo, "--range", "HEAD")
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn("private session URL", p.stdout)
+        self.assertIn("chatgpt.com", p.stdout)
+
+    def test_local_paths_block(self):
+        cases = {
+            "bench: note D:\\AgentCoding\\DenseX\\bench": "private workspace path",
+            "bench: note G:\\InferenceReaserch\\.tmp": "private workspace path",
+            "bench: home C:\\Users\\tiger\\.cache": "user home path",
+            "bench: wsl /mnt/g/InferenceReaserch": "WSL mount path",
+        }
+        for message, reason in cases.items():
+            with self.subTest(message=message):
+                (self.repo / "a.txt").write_text(message, encoding="utf-8")
+                self.git("add", "a.txt")
+                self.git("commit", "-q", "-m", message)
+                p = run(self.repo, "--range", "HEAD")
+                self.assertEqual(p.returncode, 1, p.stdout)
+                self.assertIn(reason, p.stdout)
+
+    def test_range_limits_what_is_checked(self):
+        bad = self.commit("engine: x\n\nClaude-Session: https://claude.ai/code/session_bad")
+        self.commit("engine: clean follow-up")
+        self.assertEqual(run(self.repo, "--range", "HEAD~1..HEAD").returncode, 0)
+        p = run(self.repo, "--range", "HEAD~1")
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn(bad[:12], p.stdout)
+
+    def test_not_a_repo_returns_2(self):
+        outside = Path(self.td.name) / "plain"
+        outside.mkdir()
+        p = run(outside, "--range", "HEAD")
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
