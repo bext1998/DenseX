@@ -48,6 +48,7 @@ $script:GpuLockPath = Join-Path $PSScriptRoot 'GPU_BUSY'
 $script:GpuLockMutexName = 'Global\DenseX-GpuLock-File'
 $script:GpuLockMutexWaitMs = 30000
 $script:GpuLockWatchReadyMs = 20000
+$script:GpuLockWatchScript = Join-Path $PSScriptRoot 'gpu_lock_watch.ps1'
 $script:GpuLockRetrySeconds = 20
 $script:GpuProcs = 'llama-server', 'llama-perplexity', 'llama-cli', 'llama-bench', 'test-backend-ops', 'tbo_*', 'ppl_*', 'server_*'
 
@@ -112,7 +113,14 @@ function Enter-GpuLock([string]$Owner, [string]$What = '', [switch]$Wait, [int]$
         if ($h -and $env:DENSEX_GPU_LOCK_TOKEN -and $h.token -eq $env:DENSEX_GPU_LOCK_TOKEN) { return }   # parent holds it
         if ($h -and (Test-GpuLockStale $h)) {
             Write-Warning "GPU_BUSY held by $($h.owner) (pid $($h.pid)) is stale; taking it over only if it is still the same lock"
-            if (!(Remove-StaleGpuLock $h)) { continue }   # 別人先接手：重讀，不要刪掉新鎖
+            if (!(Remove-StaleGpuLock $h)) {
+                $now = Read-GpuLock
+                if (!$now -or $now.token -ne $h.token) { continue }   # 別人先接手或鎖已消失：立刻重讀
+                # 同一個過期鎖一直刪不掉（權限、檔案被佔用）：不能原地忙等。
+                if (!$Wait) { throw "GPU_BUSY is stale but could not be removed ($($h.owner))" }
+                Start-Sleep $script:GpuLockRetrySeconds
+                continue
+            }
             $h = $null
         }
         $busy = $h -or (Get-Process -Name $script:GpuProcs -ErrorAction SilentlyContinue)
@@ -131,32 +139,36 @@ function Enter-GpuLock([string]$Owner, [string]$What = '', [switch]$Wait, [int]$
                     throw
                 }
                 $w = [IO.StreamWriter]::new($fs)
+                $job = ''
+                $watch = $null
                 try {
-                    $job = ''
                     if ($HolderPid -ne 0) {
                         $job = "Global\DenseX-GpuLock-$token"
-                        $watch = $null
+                        # 先建立 ready 事件再啟動 watcher：watcher 會 OpenExisting，先開程序會因事件還不存在而失敗。
+                        $event = [Threading.EventWaitHandle]::new($false, 'ManualReset', "$job-ready")
                         try {
                             $watch = Start-Process (Join-Path $PSHOME 'pwsh.exe') -WindowStyle Hidden -PassThru -ErrorAction Stop -ArgumentList @(
-                                '-NoProfile', '-File', "`"$PSScriptRoot\gpu_lock_watch.ps1`"",
+                                '-NoProfile', '-File', "`"$script:GpuLockWatchScript`"",
                                 '-JobName', $job, '-HolderPid', $HolderPid,
                                 '-LockPath', "`"$script:GpuLockPath`"", '-Token', $token
                             )
                             $sw = [Diagnostics.Stopwatch]::StartNew()
-                            $event = [Threading.EventWaitHandle]::new($false, 'ManualReset', "$job-ready")
-                            try {
-                                while (!$event.WaitOne(100)) {
-                                    if ($watch.HasExited) { throw 'GPU 程序樹監看者啟動失敗' }
-                                    if ($sw.ElapsedMilliseconds -ge $script:GpuLockWatchReadyMs) { throw 'GPU 程序樹監看者啟動逾時' }
-                                }
-                            } finally {
-                                $event.Dispose()
+                            while (!$event.WaitOne(100)) {
+                                if ($watch.HasExited) { throw 'GPU 程序樹監看者啟動失敗' }
+                                if ($sw.ElapsedMilliseconds -ge $script:GpuLockWatchReadyMs) { throw 'GPU 程序樹監看者啟動逾時' }
                             }
                         } finally {
+                            $event.Dispose()
                             if ($watch) { $watch.Dispose() }
                         }
                     }
                     $w.Write("owner=$Owner`npid=$HolderPid`ntoken=$token`nsince=$(Get-Date -Format o)`nwhat=$What`njob=$job`n")
+                } catch {
+                    # 啟動失敗時還握著互斥鎖：把這個尚未寫入所有權的空鎖清掉，不能留下無法接手的水管。
+                    if ($watch -and !$watch.HasExited) { try { Stop-Process -Id $watch.Id -Force } catch { } }
+                    $w.Close()
+                    Remove-Item -LiteralPath $script:GpuLockPath -ErrorAction SilentlyContinue
+                    throw
                 } finally {
                     $w.Close()
                 }
