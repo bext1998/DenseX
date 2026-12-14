@@ -232,7 +232,7 @@ try {
     }
     # 6. 工具調用（OpenAI API，約 1.5 分鐘）：toolcall_check.py 的每個案例都要過。取樣或 server 改動可能弄壞
     #    工具調用、一般回答卻一字不差（Strata 的 --route-prior 就是這樣，之後改成預設關閉）；#67/#68 也修過兩個案例。
-    #    toolcall_check 預設用 DFlash2 草稿（2026-11-16 起的正式設定）；-Draft mtp 釘住舊的 MTP-12。
+    #    toolcall_check 預設用 DFlash2 草稿（正式設定）；-Draft mtp 釘住舊的 MTP-12。
     #    jsonl 是 append 的，不能拿它判成敗；runner 任一案例失敗就非 0，並把本次執行清單寫進 densex.run.json。
     #    期望的案例集合寫死在下面（不是從 runner 的 cases_for() 來）：否則清單被換掉時 expected 與 run 會一起變。
     $tcRequired = @('t1', 't2', 't3', 't4', 't5-none', 't5-required', 't5-named', 't5-single',

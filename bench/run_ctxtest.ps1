@@ -1,5 +1,5 @@
 # CPU-only llama_context state tests（save/load/copy/rollback/replay…）在產生的 Qwen35 dummy 模型上跑兩次：
-# 預設（qwen35 自 2026-11-10 起 deferred 開啟）與 DENSEX_GDN_DEFERRED=0（自 wt-draftwin/tests/run-draft-window-cpu.ps1 改寫）。
+# 預設（qwen35 的 deferred 預設開啟）與 DENSEX_GDN_DEFERRED=0（自 wt-draftwin/tests/run-draft-window-cpu.ps1 改寫）。
 # 不用 GPU。輸出：<results>\ctxtest\{default,off}.log，逐步離開碼以 `run=<runId> …` 追加進 rc.txt（保留歷次紀錄），
 # 最後一行是 `run=<runId> CTXTEST_FINISHED`；任何一步失敗則追加 CTXTEST_FAILED 並以非 0 離開。
 # `last_run.txt` 只有本次 runId，呼叫端據此挑 rc.txt 裡屬於本次的段落。
