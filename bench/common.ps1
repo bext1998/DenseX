@@ -51,10 +51,30 @@ $script:GpuLockWatchReadyMs = 20000
 $script:GpuLockWatchScript = Join-Path $PSScriptRoot 'gpu_lock_watch.ps1'
 $script:GpuLockRetrySeconds = 20
 $script:GpuProcs = 'llama-server', 'llama-perplexity', 'llama-cli', 'llama-bench', 'test-backend-ops', 'tbo_*', 'ppl_*', 'server_*'
-# DenseX: 磁碟容量閘門，保留 60 GiB（與研究工作區 disk_common.ps1 的 Get-DiskGauge 紅燈一致）。
+# DenseX: 磁碟容量閘門，保留 60 GiB 可用空間。
 # 正式門檻固定 60；測試 dot-source 後可改 $script:GpuDiskReserveGiB 注入比較值。
 $script:GpuDiskReserveGiB = 60
 $script:GpuLockDir = $PSScriptRoot
+
+if (-not ('DenseXDiskSpace' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+public static class DenseXDiskSpace {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetDiskFreeSpaceExW(string directory, out ulong freeAvailable, out ulong total, out ulong totalFree);
+    public static long FreeBytes(string path) {
+        ulong freeAvailable, total, totalFree;
+        if (!GetDiskFreeSpaceExW(path, out freeAvailable, out total, out totalFree)) {
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
+        return (long)freeAvailable;
+    }
+}
+'@
+}
 
 function Get-DiskGatePaths {
     $paths = @($script:GpuLockDir, $DenseXResultsDir)
@@ -64,30 +84,47 @@ function Get-DiskGatePaths {
     return $paths
 }
 
-function Get-DiskGateFreeGiB([string]$Path) {
+function Resolve-DiskGateProbePath([string]$Path) {
     $full = [IO.Path]::GetFullPath($Path)
-    $root = [IO.Path]::GetPathRoot($full)
-    if (!$root) { throw "[disk-gate] 無效路徑：$Path" }
-    $info = [IO.DriveInfo]::new($root)
-    if (!$info.IsReady) { throw "[disk-gate] 磁碟未就緒：$root" }
-    return $info.AvailableFreeSpace / 1GB
+    $probe = $full
+    while (!(Test-Path -LiteralPath $probe)) {
+        $parent = Split-Path -Path $probe -Parent
+        if (!$parent -or $parent -eq $probe) { break }
+        $probe = $parent
+    }
+    if (!(Test-Path -LiteralPath $probe)) {
+        throw "[disk-gate] 無法查詢磁碟空間：$Path"
+    }
+    $item = Get-Item -LiteralPath $probe -ErrorAction SilentlyContinue
+    if ($item -and !$item.PSIsContainer) {
+        $parent = Split-Path -Path $probe -Parent
+        if (!$parent) { throw "[disk-gate] 無法查詢磁碟空間：$Path" }
+        $probe = $parent
+    }
+    return $probe
+}
+
+function Get-DiskGateFreeGiB([string]$Path) {
+    $probe = Resolve-DiskGateProbePath $Path
+    try {
+        $bytes = [DenseXDiskSpace]::FreeBytes($probe)
+    } catch {
+        throw "[disk-gate] 無法查詢磁碟空間：$Path（$($_.Exception.Message)）"
+    }
+    return $bytes / 1GB
 }
 
 function Assert-DiskReserve {
     $checked = @{}
     foreach ($path in (Get-DiskGatePaths)) {
-        $full = [IO.Path]::GetFullPath($path)
-        $root = [IO.Path]::GetPathRoot($full)
-        if (!$root) { throw "[disk-gate] 無效路徑：$path" }
-        $key = $root.ToLowerInvariant()
+        $probe = Resolve-DiskGateProbePath $path
+        $key = $probe.ToLowerInvariant()
         if ($checked.ContainsKey($key)) { continue }
         $checked[$key] = $true
-        $free = Get-DiskGateFreeGiB $full
+        $free = Get-DiskGateFreeGiB $path
         if ($free -lt $script:GpuDiskReserveGiB) {
-            $label = $root.TrimEnd('\', '/')
-            if (!$label) { $label = $root }
             $freeText = $free.ToString('0.00', [Globalization.CultureInfo]::InvariantCulture)
-            throw "[disk-gate] ${label} 可用 $freeText GiB，需 0 GiB，低於保留 60 GiB；先跑 tools/disk_audit.ps1 清理"
+            throw "[disk-gate] $path 可用 $freeText GiB，需保留 60 GiB；請先清理磁碟空間"
         }
     }
 }
@@ -148,11 +185,10 @@ function Test-GpuLockStale($h) {
 
 function Enter-GpuLock([string]$Owner, [string]$What = '', [switch]$Wait, [int]$HolderPid = $PID) {
     $script:GpuLockMine = $false
-    $h = Read-GpuLock
-    if ($h -and $env:DENSEX_GPU_LOCK_TOKEN -and $h.token -eq $env:DENSEX_GPU_LOCK_TOKEN) { return }   # parent holds it
-    Assert-DiskReserve
     while ($true) {
         $h = Read-GpuLock
+        if ($h -and $env:DENSEX_GPU_LOCK_TOKEN -and $h.token -eq $env:DENSEX_GPU_LOCK_TOKEN) { return }   # parent holds it
+        Assert-DiskReserve
         if ($h -and (Test-GpuLockStale $h)) {
             Write-Warning "GPU_BUSY held by $($h.owner) (pid $($h.pid)) is stale; taking it over only if it is still the same lock"
             if (!(Remove-StaleGpuLock $h)) {
