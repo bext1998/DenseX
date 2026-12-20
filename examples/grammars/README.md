@@ -12,7 +12,7 @@ In GBNF, we define *production rules* that specify how a *non-terminal* (rule na
 
 ## Example
 
-Before going deeper, let's look at some of the features demonstrated in `grammars/chess.gbnf`, a small chess notation grammar:
+Before going deeper, let's look at some of the features demonstrated in `examples/grammars/chess.gbnf`, a small chess notation grammar:
 ```
 # `root` specifies the pattern for the overall output
 root ::= (
@@ -113,9 +113,9 @@ item ::= [^\n]+ "\n"
 
 ## Next steps
 
-This guide provides a brief overview. Check out the GBNF files in this directory (`grammars/`) for examples of full grammars. You can try them out with:
+This guide provides a brief overview. Check out the GBNF files in this directory (`examples/grammars/`) for examples of full grammars. You can try them out with:
 ```
-./llama-cli -m <model> --grammar-file grammars/some-grammar.gbnf -p 'Some prompt'
+./llama-cli -m <model> --grammar-file examples/grammars/some-grammar.gbnf -p 'Some prompt'
 ```
 
 `llama.cpp` can also convert JSON schemas to grammars either ahead of time or at each request, see below.
@@ -134,23 +134,23 @@ While semantically correct, the syntax `x? x? x?.... x?` (with N repetitions) ma
 
 You can use GBNF grammars:
 
-- In [llama-server](../tools/server)'s completion endpoints, passed as the `grammar` body field
-- In [llama-cli](../tools/cli) and [llama-completion](../tools/completion), passed as the `--grammar` & `--grammar-file` flags
-- With [test-gbnf-validator](../tests/test-gbnf-validator.cpp), to test them against strings.
+- In [llama-server](../../tools/server)'s completion endpoints, passed as the `grammar` body field
+- In [llama-cli](../../tools/cli) and [llama-completion](../../tools/completion), passed as the `--grammar` & `--grammar-file` flags
+- With [test-gbnf-validator](../../tests/test-gbnf-validator.cpp), to test them against strings.
 
 ## JSON Schemas → GBNF
 
 `llama.cpp` supports converting a subset of https://json-schema.org/ to GBNF grammars:
 
-- In [llama-server](../tools/server):
+- In [llama-server](../../tools/server):
     - For any completion endpoints, passed as the `json_schema` body field
     - For the `/chat/completions` endpoint, passed inside the `response_format` body field (e.g. `{"type", "json_object", "schema": {"items": {}}}` or `{ type: "json_schema", json_schema: {"schema": ...} }`)
-- In [llama-cli](../tools/cli) and [llama-completion](../tools/completion), passed as the `--json` / `-j` flag
+- In [llama-cli](../../tools/cli) and [llama-completion](../../tools/completion), passed as the `--json` / `-j` flag
 
 > [!NOTE]
 > The JSON schema is only used to constrain the model output and is not injected into the prompt. The model has no visibility into the schema, so if you want it to understand the expected structure, describe it explicitly in your prompt. This does not apply to tool calling, where schemas are injected into the prompt.
 
-Take a look at [tests](../tests/test-json-schema-to-grammar.cpp) to see which features are likely supported (you'll also find usage examples in https://github.com/ggml-org/llama.cpp/pull/5978, https://github.com/ggml-org/llama.cpp/pull/6659 & https://github.com/ggml-org/llama.cpp/pull/6555).
+Take a look at [tests](../../tests/test-json-schema-to-grammar.cpp) to see which features are likely supported (you'll also find usage examples in https://github.com/ggml-org/llama.cpp/pull/5978, https://github.com/ggml-org/llama.cpp/pull/6659 & https://github.com/ggml-org/llama.cpp/pull/6555).
 
 ```bash
 llama-cli \
@@ -204,7 +204,7 @@ Here is also a list of known limitations (contributions welcome):
 
 - `additionalProperties` defaults to `false` (produces faster grammars + reduces hallucinations).
 - `"additionalProperties": true` may produce keys that contain unescaped newlines.
-- Unsupported features are skipped silently. It is currently advised to use the command-line Python converter (see above) to see any warnings, and to inspect the resulting grammar / test it w/ llama-gbnf-validator (upstream only: ../examples/gbnf-validator/gbnf-validator.cpp is not carried into this fork; use [tests/test-gbnf-validator.cpp](../tests/test-gbnf-validator.cpp) instead).
+- Unsupported features are skipped silently. It is currently advised to use the command-line Python converter (see above) to see any warnings, and to inspect the resulting grammar / test it w/ llama-gbnf-validator (upstream only: ../examples/gbnf-validator/gbnf-validator.cpp is not carried into this fork; use [tests/test-gbnf-validator.cpp](../../tests/test-gbnf-validator.cpp) instead).
 - Can't mix `properties` w/ `anyOf` / `oneOf` in the same type (https://github.com/ggml-org/llama.cpp/issues/7703)
 - [prefixItems](https://json-schema.org/draft/2020-12/json-schema-core#name-prefixitems) is broken (but [items](https://json-schema.org/draft/2020-12/json-schema-core#name-items) works)
 - `minimum`, `exclusiveMinimum`, `maximum`, `exclusiveMaximum`: only supported for `"type": "integer"` for now, not `number`

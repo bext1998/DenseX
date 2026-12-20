@@ -26,11 +26,11 @@ DenseX 是獨立的 llama.cpp fork：
 
 找出實際改了什麼、要套用下面哪些領域清單。跑 `git diff --stat`（或 `git show --stat <commit>`），把改到的路徑分類：
 
-- `conversion/`、`gguf-py/`、`src/models/`、`src/llama-arch.*` -> **新模型／架構**
+- `conversion/`、`gguf-py/`、`engine/src/models/`、`engine/src/llama-arch.*` -> **新模型／架構**
 - `ggml/`（任何 backend、op 或 `ggml.h`）-> **ggml／backend**
 - `include/llama.h` 與其他公開標頭 -> **公開 API**
 - `tools/server/` -> **Server**
-- `tools/ui/`（或舊的 `tools/server/webui/`）-> **WebUI**
+- `app/ui/`（或舊的 `tools/server/webui/`）-> **WebUI**
 - `tests/`、`tools/server/tests/`，或任何新增、修改的測試 -> **測試**
 - 其他所有東西，加上以上全部 -> **一般**（一定要跑）
 
@@ -54,7 +54,7 @@ DenseX 是獨立的 llama.cpp fork：
   - 缺少這些，不論程式品質如何都會被拒絕。
 - **是否有侵入性？** 例如新子系統、改變核心 API 的形狀，或改動其他模型不需要的共用計算圖／sampler 程式碼。指出來，建議先和維護者討論再繼續投入。
 - **是否在任何執行檔或轉檔腳本加了模型專用的 CLI 參數？**
-  - 範圍包括執行檔（`common/arg.cpp`、tools、examples）和轉檔腳本（`convert_*.py`）。
+  - 範圍包括執行檔（`engine/common/arg.cpp`、tools、examples）和轉檔腳本（`convert_*.py`）。
   - 這是不允許的：模型專用的行為必須來自 GGUF metadata，或自動偵測，不能靠針對單一模型的旗標。
 - **是否小眾或綁定特定廠商，帶來沒人會長期負責的維護負擔？** 指出維護歸屬的問題。
 - **改動在語意上正確嗎？** 還是看起來合理、其實誤解了程式碼的「修正」？要檢查實際行為，不能只看能不能編譯。
@@ -116,7 +116,7 @@ DenseX 是獨立的 llama.cpp fork：
 完整流程見 `add-new-model` skill 和 `docs/development/HOWTO-add-model.md`；這裡是審查時最常被抓到的部分：
 
 - 真正的依賴是設定或能力值時，不要依 `model.arch` 分支：依 hparam／能力判斷，不要依架構 enum。
-- 如果模型是既有架構的近親變體，差異有正當理由嗎？優先重用或繼承既有的架構／模型類別，不要複製一份。近乎重複的類別或 `src/models/<name>.cpp` 會被要求和它的兄弟合併。
+- 如果模型是既有架構的近親變體，差異有正當理由嗎？優先重用或繼承既有的架構／模型類別，不要複製一份。近乎重複的類別或 `engine/src/models/<name>.cpp` 會被要求和它的兄弟合併。
 - 新的 tensor 名稱要經過 `tensor_mapping.py`，不要臨時做名稱比對。
 - QKV 要用 `ggml_view` 切 *activation*，不要切 *權重* tensor；依賴 ggml 的 broadcasting，不要手動複製 tensor。
 - 新的計算圖輸入要在建圖函式的開頭宣告，不要在第一次用到的地方才宣告。
@@ -148,7 +148,7 @@ DenseX 是獨立的 llama.cpp fork：
 - **理由**：為什麼既有機制不夠用？例如 `cb_eval`、既有的 batch／sampler 設定。
   - 如果夠用，這個改動多半不該新增公開介面。
   - 這是這類改動被拒絕最常見的單一原因。
-- **實驗性或權宜的介面**放在旁邊的標頭（`src/llama-ext.h`），不要放進 `llama.h`。
+- **實驗性或權宜的介面**放在旁邊的標頭（`engine/src/llama-ext.h`），不要放進 `llama.h`。
 - **保持精簡、通用**：
   - 一個通用的呼叫優於好幾個狹窄的便利包裝；
   - 新呼叫要能向前相容（例如混合模態的 batch），不要假設今天的形狀不會變。
@@ -168,9 +168,9 @@ DenseX 是獨立的 llama.cpp fork：
   - IP 白名單這類功能應該放在反向代理，除非有可信代理的設計。
 - 新行為要正確接進既有的請求／回應和 checkpoint 路徑；注意跨請求的資源洩漏。
 
-## WebUI（`tools/ui/`）
+## WebUI（`app/ui/`）
 
-這些只適用於 `tools/ui/`（以前是 `tools/server/webui/`）底下的改動，也就是 SvelteKit + Svelte 5 前端。它們是前端慣例，不是整個 repo 的慣例，不要套用到 C++ 或其他工具的程式碼。
+這些只適用於 `app/ui/`（以前是 `tools/server/webui/`）底下的改動，也就是 SvelteKit + Svelte 5 前端。它們是前端慣例，不是整個 repo 的慣例，不要套用到 C++ 或其他工具的程式碼。
 
 這個領域最主要的審查主題是「放在哪裡」：大多數被接受的細節意見，都是關於把某個值、函式或邏輯放到它應該在的那一層。
 
@@ -280,7 +280,7 @@ DenseX 是獨立的 llama.cpp fork：
   - 範圍限制必須端對端驗證，不能只在 UI 裡做；例如瀏覽根目錄的 sandbox。
   - C++ 那一側要找 server 的審查者一起看。
 
-### `tools/ui` 專屬的規範
+### `app/ui` 專屬的規範
 
 - **不 commit 建置產物**：UI 在本機建置，由 `scripts/ui-assets.cmake` 打包。
   - `npm run build` 在本機仍必須成功。

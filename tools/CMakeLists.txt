@@ -27,7 +27,7 @@ else()
     add_subdirectory(perplexity)
     add_subdirectory(quantize)
     if (LLAMA_BUILD_SERVER)
-        add_subdirectory(ui)
+        add_subdirectory(../app/ui ui)  # Web UI 原始碼在 app/ui，輸出目錄仍是 build/tools/ui
         add_subdirectory(cli)
         add_subdirectory(server)
     endif()

@@ -2,7 +2,7 @@
 #include "common.h"
 #include "console.h"
 
-#include "../src/unicode.h"
+#include "../engine/src/unicode.h"
 
 #include <cassert>
 #include <codecvt>

@@ -1,5 +1,5 @@
-#include "../src/unicode.h"
-#include "../src/llama-grammar.h"
+#include "../engine/src/unicode.h"
+#include "../engine/src/llama-grammar.h"
 
 #include <cstdio>
 #include <cstdlib>

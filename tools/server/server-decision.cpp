@@ -1,6 +1,6 @@
 #include "server-decision.h"
 
-#include "../../src/llama-ext.h" // staging API: llama_decision_order
+#include "../../engine/src/llama-ext.h" // staging API: llama_decision_order
 
 #include <algorithm>
 #include <cctype>

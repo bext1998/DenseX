@@ -4,7 +4,7 @@
 做什麼：
     在轉檔入口決定「這份 HuggingFace 模型能不能轉成 GGUF」。不在白名單裡的架構，在
     讀任何權重之前就停下，印以 `densex-convert:` 開頭的錯誤訊息，並以 exit code 1 結束
-    （不印 Python traceback）。載入端另有 `src/llama-model.cpp` 的 factory 拒絕，兩邊一起
+    （不印 Python traceback）。載入端另有 `engine/src/llama-model.cpp` 的 factory 拒絕，兩邊一起
     構成「轉檔就擋、載入也擋」。
 
 輸入輸出：

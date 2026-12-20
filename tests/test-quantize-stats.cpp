@@ -3,7 +3,7 @@
 #include "build-info.h"
 #include "common.h"
 
-#include "../src/llama-model.h"
+#include "../engine/src/llama-model.h"
 
 #include "ggml.h"
 #include "ggml-cpu.h"

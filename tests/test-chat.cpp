@@ -5,8 +5,8 @@
 //
 //    cmake -B build && cmake --build build --parallel && ./build/bin/test-chat ../minja/build/tests/*.jinja 2>/dev/null
 //
-#include "../src/llama-grammar.h"
-#include "../src/unicode.h"
+#include "../engine/src/llama-grammar.h"
+#include "../engine/src/unicode.h"
 #include "../tools/server/server-chat.h"
 #include "chat-auto-parser.h"
 #include "chat.h"

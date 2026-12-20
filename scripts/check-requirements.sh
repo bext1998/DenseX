@@ -74,7 +74,7 @@ cd "$(dirname "$this")/.." # PWD should stay in llama.cpp project directory
 
 shellcheck "$this"
 
-readonly reqs_dir=requirements
+readonly reqs_dir=scripts/requirements
 
 if [[ ${1+x} ]]; then
     tmp_dir=$(realpath -- "$1")
@@ -140,6 +140,8 @@ EOF
 readonly ignore_eq_eq='check_requirements: ignore "=="'
 
 for req in */**/requirements*.txt; do
+    # scripts/requirements/ 是頂層依賴分檔，維持原本根層 requirements/ 不受 == 釘版檢查的語意
+    [[ $req == "$reqs_dir"/* ]] && continue
     # Make sure exact release versions aren't being pinned in the requirements
     # Filters out the ignore string
     if grep -vF "$ignore_eq_eq" "$req" | grep -q '=='; then

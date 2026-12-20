@@ -172,8 +172,8 @@ a separate draft model.
   main/draft pair before enabling the sample's reduced head.
 
 This distinction follows the header survey, the
-[argument parser](../../common/arg.cpp), and the
-[draft context loader](../../common/speculative.cpp). Runtime validation remains
+[argument parser](../../engine/common/arg.cpp), and the
+[draft context loader](../../engine/common/speculative.cpp). Runtime validation remains
 part of #24 / #28, including behavior when MTP is requested from a headless file.
 
 ## Switches and defaults
@@ -209,12 +209,12 @@ Source definitions:
 [CUDA environment/offload](../../ggml/src/ggml-cuda/ggml-cuda.cu),
 [native KV attention](../../ggml/src/ggml-cuda/fattn.cu),
 [MMVQ selection](../../ggml/src/ggml-cuda/mmvq.cu),
-[model environment](../../src/llama-densex-env.cpp),
-[GDN state](../../src/llama-memory-recurrent.cpp),
-[ranking loader](../../src/llama-model.cpp),
-[draft logits](../../src/models/qwen35.cpp),
-[draft argument parser](../../common/arg.cpp), and
-[chat-template patch](../../common/chat.cpp).
+[model environment](../../engine/src/llama-densex-env.cpp),
+[GDN state](../../engine/src/llama-memory-recurrent.cpp),
+[ranking loader](../../engine/src/llama-model.cpp),
+[draft logits](../../engine/src/models/qwen35.cpp),
+[draft argument parser](../../engine/common/arg.cpp), and
+[chat-template patch](../../engine/common/chat.cpp).
 
 ### Launch parameters in the examples
 
@@ -238,7 +238,7 @@ Source definitions:
 | `-ot`, `--load-mode none` | Explicit host FFN placement and pinned, non-mmap weight loading |
 
 These choices are in the README or L1 setup; argument semantics are in the
-[parser](../../common/arg.cpp) and [server reference](../../tools/server/README.md).
+[parser](../../engine/common/arg.cpp) and [server reference](../../tools/server/README.md).
 To enable thinking, explicitly set `enable_thinking:true` and
 `reasoning_effort:"medium"` in request `chat_template_kwargs`; also send
 `reasoning_effort:"medium"` at the request top level. Do not rely on the model

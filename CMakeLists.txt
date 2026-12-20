@@ -223,7 +223,7 @@ endif()
 # build the library
 #
 
-add_subdirectory(src)
+add_subdirectory(engine/src src)
 
 #
 # utils, programs, examples and tests
@@ -232,7 +232,7 @@ add_subdirectory(src)
 add_subdirectory(vendor)
 
 if (LLAMA_BUILD_COMMON)
-    add_subdirectory(common)
+    add_subdirectory(engine/common common)
 endif()
 
 if (LLAMA_BUILD_COMMON AND LLAMA_BUILD_TESTS AND NOT CMAKE_JS_VERSION)
@@ -242,7 +242,6 @@ endif()
 
 if (LLAMA_BUILD_COMMON AND LLAMA_BUILD_EXAMPLES)
     add_subdirectory(examples)
-    add_subdirectory(pocs)
 endif()
 
 if (LLAMA_BUILD_COMMON AND LLAMA_BUILD_TOOLS)

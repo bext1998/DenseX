@@ -8,8 +8,8 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
 HOOKS_DIR="$REPO_ROOT/$(cd "$REPO_ROOT" && git rev-parse --git-path hooks)"
 
 # Verify package.json exists
-if [ ! -f "$REPO_ROOT/tools/ui/package.json" ]; then
-    echo "❌ package.json not found in tools/ui"
+if [ ! -f "$REPO_ROOT/app/ui/package.json" ]; then
+    echo "❌ package.json not found in app/ui"
     exit 1
 fi
 
