@@ -8,9 +8,9 @@
 #include "llama-cpp.h"
 
 // TODO: replace with #include "llama-ext.h" in the future
-#include "../src/llama-arch.h"
-#include "../src/llama-model-saver.h"
-#include "../src/llama-model-loader.h"
+#include "../engine/src/llama-arch.h"
+#include "../engine/src/llama-model-saver.h"
+#include "../engine/src/llama-model-loader.h"
 
 #include <cinttypes>
 #include <cmath>

@@ -41,7 +41,7 @@ insert_final_newline = unset
 [vendor/**.patch]
 trim_trailing_whitespace = unset
 
-[tools/ui/**]
+[app/ui/**]
 indent_style = unset
 indent_size = unset
 end_of_line = unset
@@ -49,7 +49,7 @@ charset = unset
 trim_trailing_whitespace = unset
 insert_final_newline = unset
 
-[benches/**]
+[docs/bench-history/**]
 indent_style = unset
 indent_size = unset
 end_of_line = unset

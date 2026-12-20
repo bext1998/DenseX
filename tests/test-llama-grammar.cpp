@@ -4,7 +4,7 @@
 
 #include "llama.h"
 
-#include "../src/llama-grammar.h"
+#include "../engine/src/llama-grammar.h"
 
 #include <cassert>
 #include <stdexcept>

@@ -1,3 +1,7 @@
 # Git hooks are executed by sh: keep them LF-only even with core.autocrlf=true,
 # otherwise a Windows checkout hands the hook a \r and the shebang line breaks.
 .githooks/* text eol=lf
+
+# UI dev 與 git-hook 腳本由 sh／bash 執行，保持 LF-only。
+app/ui/scripts/dev.sh text eol=lf
+app/ui/scripts/git-hooks/*.sh text eol=lf

@@ -2,11 +2,11 @@
 
 #include "llama.h"
 
-#include "../src/llama-batch.h"
-#include "../src/llama-arch.h"
-#include "../src/llama-hparams.h"
-#include "../src/llama-memory.h"
-#include "../src/llama-vocab.h"
+#include "../engine/src/llama-batch.h"
+#include "../engine/src/llama-arch.h"
+#include "../engine/src/llama-hparams.h"
+#include "../engine/src/llama-memory.h"
+#include "../engine/src/llama-vocab.h"
 
 #include <cstdlib>
 #include <initializer_list>

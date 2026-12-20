@@ -2,7 +2,7 @@
 
 #include "test-log.h"
 
-#include "../../src/llama-ext.h" // llama_memory_get_buffers
+#include "../../engine/src/llama-ext.h" // llama_memory_get_buffers
 
 #include "common.h"
 

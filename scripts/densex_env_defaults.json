@@ -40,37 +40,37 @@
     "DENSEX_GDN_DEFERRED": {
       "default": -1,
       "field": "gdn_deferred",
-      "file": "src/llama-densex-env.cpp",
+      "file": "engine/src/llama-densex-env.cpp",
       "expr": "gdn_deferred == nullptr ? -1 : (atoi(gdn_deferred) != 0 ? 1 : 0)"
     },
     "DENSEX_DRAFT_VOCAB_ORDER": {
       "default": "",
       "field": "draft_vocab_order",
-      "file": "src/llama-densex-env.cpp",
+      "file": "engine/src/llama-densex-env.cpp",
       "expr": "draft_vocab_order != nullptr ? std::string(draft_vocab_order) : std::string()"
     },
     "DENSEX_DRAFT_VOCAB": {
       "default": 0,
       "field": "draft_vocab",
-      "file": "src/llama-densex-env.cpp",
+      "file": "engine/src/llama-densex-env.cpp",
       "expr": "draft_vocab != nullptr ? (int64_t) atoll(draft_vocab) : (int64_t) 0"
     },
     "DENSEX_KV_VMM": {
       "default": false,
       "field": "kv_vmm",
-      "file": "src/llama-densex-env.cpp",
+      "file": "engine/src/llama-densex-env.cpp",
       "expr": "kv_vmm != nullptr && atoi(kv_vmm) != 0 ? 1 : 0"
     },
     "DENSEX_KV_LAZY": {
       "default": false,
       "field": "kv_lazy",
-      "file": "src/llama-densex-env.cpp",
+      "file": "engine/src/llama-densex-env.cpp",
       "expr": "kv_lazy != nullptr && atoi(kv_lazy) != 0 ? 1 : 0"
     },
     "DENSEX_KV_LAZY_CELLS": {
       "default": 8192,
       "field": "kv_lazy_cells",
-      "file": "src/llama-densex-env.cpp",
+      "file": "engine/src/llama-densex-env.cpp",
       "expr": "kv_lazy_cells != nullptr ? (int64_t) atoll(kv_lazy_cells) : (int64_t) 8192"
     },
     "DENSEX_LOGITS_ARGMAX": {
@@ -82,7 +82,7 @@
     "DENSEX_LATE_SYSTEM": {
       "default": true,
       "field": "late_system",
-      "file": "common/chat.cpp",
+      "file": "engine/common/chat.cpp",
       "expr": "late_system == nullptr || atoi(late_system) != 0"
     }
   }

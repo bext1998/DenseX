@@ -144,7 +144,7 @@ endfunction()
 # Generate ui.cpp/ui.h embedding every file of ${dist_dir} (empty table when
 # it has no index.html), gzip-compressed when LLAMA_UI_GZIP is enabled.
 function(emit_files dist_dir)
-    set(UI_TEMPLATE_DIR "${LLAMA_SOURCE_DIR}/tools/ui")
+    set(UI_TEMPLATE_DIR "${LLAMA_SOURCE_DIR}/app/ui")
 
     # Collect the asset list once and reuse it for the fingerprint,
     # validation, compression and embedding.
@@ -471,7 +471,7 @@ if(BUILD_UI)
 endif()
 
 # ---------------------------------------------------------------------------
-# 2. Pre-built assets supplied in tools/ui/dist (npm disabled)
+# 2. Pre-built assets supplied in app/ui/dist (npm disabled)
 # ---------------------------------------------------------------------------
 if(EXISTS "${SRC_DIST_DIR}/index.html")
     message(STATUS "UI: using pre-built assets from ${SRC_DIST_DIR}")
@@ -525,7 +525,7 @@ if(NOT provisioned)
                         "In a disconnected environment, download the pre-built UI "
                         "from a llama.cpp release at "
                         "https://github.com/ggml-org/llama.cpp/releases and "
-                        "extract to tools/ui/dist.")
+                        "extract to app/ui/dist.")
     endif()
 endif()
 

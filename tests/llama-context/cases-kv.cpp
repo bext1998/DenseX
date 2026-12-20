@@ -7,7 +7,7 @@
 
 #include "common.h"
 
-#include "../../src/llama-ext.h" // llama_model_set_attn_rot
+#include "../../engine/src/llama-ext.h" // llama_model_set_attn_rot
 
 #include <algorithm>
 #include <cstdio>

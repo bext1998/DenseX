@@ -4,7 +4,7 @@
 
 #include "json-schema-to-grammar.h"
 
-#include "../src/llama-grammar.h"
+#include "../engine/src/llama-grammar.h"
 
 #include "json.h"
 

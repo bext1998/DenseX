@@ -10,7 +10,7 @@ DenseX 是給低 VRAM 顯示卡用的家用稠密模型推論引擎，只支援�
 - `dflash`：`--spec-type draft-dflash` 用的 draft 模型。
 
 其他架構在 issue #10、#86 都已經刪掉，轉檔與載入兩邊都擋：
-- 載入時 factory 直接拒絕（`src/llama-model.cpp` 的 `llama_model_mapping`）。
+- 載入時 factory 直接拒絕（`engine/src/llama-model.cpp` 的 `llama_model_mapping`）。
 - 轉檔時入口就用白名單 `conversion/densex_allowlist.py` 擋下：`convert_hf_to_gguf.py:254-255` 與 `convert_lora_to_gguf.py:399` 在建立 model class、讀任何權重之前檢查 `config.json` 的架構名稱（`architectures[0]`，多模態時取 `text_config`／`vision_config`），不在白名單就印 `densex-convert:` 開頭的訊息、exit 1、不印 traceback。
 - 白名單只收 `qwen35` 主模型（`Qwen3_5ForCausalLM`／`Qwen3_5ForConditionalGeneration`／`Qwen3_5TextModel`）、DFlash draft（`DFlashDraftModel`／`DFlash2DraftModel`）與 mmproj（`Qwen3_5ForConditionalGeneration`）。它是支援範圍的唯一來源，放寬要走 `AGENTS.md` 基本規則 11。
 - 其他架構的轉檔類別還留在 `conversion/`，但不在白名單就轉不出來，不再有「轉得出 GGUF 但載入不了」的架構；MiniCPM 的 MoE 文字變體（`conversion/minicpm.py:224`）與 DeepSeek-V4（`conversion/deepseek.py:536`）另外保留類別內的第二道攔截。
@@ -61,7 +61,7 @@ DenseX 是給低 VRAM 顯示卡用的家用稠密模型推論引擎，只支援�
 | 差異 | 改哪裡 | 原則 |
 |---|---|---|
 | 轉檔時 tensor 名稱或形狀不同 | `conversion/qwen.py`（`model_arch = gguf.MODEL_ARCH.QWEN35` 的類別）、`gguf-py` 的 tensor mapping | 常數性的 tensor 修改、置換、切塊在轉檔時做，不要放進計算圖 |
-| 載入時缺少或多出 hparam／tensor | `src/models/qwen35.cpp` 的載入段、`src/llama-model.cpp` | 選填的用選填方式讀；關鍵的缺少時直接報錯 |
+| 載入時缺少或多出 hparam／tensor | `engine/src/models/qwen35.cpp` 的載入段、`engine/src/llama-model.cpp` | 選填的用選填方式讀；關鍵的缺少時直接報錯 |
 | chat template | 轉檔時寫進 GGUF | 不要在 C++ 裡寫死預設 template |
 | 工具調用或輸出解析 | 先用既有的 autoparser 試（`test-chat-auto-parser <jinja>`） | 既有的能處理就不寫專用 parser |
 | tokenizer、特殊 token | 轉檔程式的 tokenizer 段 | 重用既有的 pre-tokenizer 要說明理由並測試 |
@@ -73,8 +73,8 @@ DenseX 是給低 VRAM 顯示卡用的家用稠密模型推論引擎，只支援�
 
 ## 路線 C：draft 模型（DFlash、MTP）
 
-- DFlash 的 draft 模型走 `dflash` 架構：轉檔類別是 `conversion/deepseek.py` 的 DSpark 路徑（`model_arch = DFLASH`），計算圖在 `src/models/dflash.cpp`。
-- MTP 頭屬於 `qwen35` 主模型的一部分，相關邏輯在 `src/models/qwen35.cpp`。
+- DFlash 的 draft 模型走 `dflash` 架構：轉檔類別是 `conversion/deepseek.py` 的 DSpark 路徑（`model_arch = DFLASH`），計算圖在 `engine/src/models/dflash.cpp`。
+- MTP 頭屬於 `qwen35` 主模型的一部分，相關邏輯在 `engine/src/models/qwen35.cpp`。
 - draft 模型的驗證重點和主模型不同：
   - temperature 0 時，開不開推測解碼，輸出必須逐字相同（推測解碼只能改變速度，不能改變結果）；
   - 量接受率與實際速度，和現有的 draft 模型比較；

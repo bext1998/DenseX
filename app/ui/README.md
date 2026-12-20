@@ -91,7 +91,7 @@ Llama UI supports two server operation modes:
 ### 1. Install Dependencies
 
 ```bash
-cd tools/ui
+cd app/ui
 npm ci
 ```
 
@@ -200,7 +200,7 @@ The build process:
    - Deterministic output (zeroed timestamps)
 
 ```text
-tools/ui/        →  build  →  build/tools/ui/dist/
+app/ui/          →  build  →  build/tools/ui/dist/
 ├── src/                                 ├── index.html  (served by llama-server)
 ├── static/                              └── (favicon inlined)
 └── ...
@@ -731,7 +731,7 @@ npm run check         # TypeScript type checking
 ## Project Structure
 
 ```text
-tools/ui/
+app/ui/
 ├── src/
 │   ├── lib/
 │   │   ├── components/   # UI components (app/, ui/)

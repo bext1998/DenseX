@@ -5,7 +5,7 @@ Parses the two documented read points and fails when a DENSEX_* switch is added,
 removed, or gets a different value when the environment is unset:
 
   ggml/src/ggml-cuda/ggml-cuda.cu   (CUDA backend)
-  src/llama-densex-env.cpp          (llama layer)
+  engine/src/llama-densex-env.cpp          (llama layer)
 
 The check is deliberately narrow: it understands the current expression shapes and
 reports "cannot parse" instead of guessing.  A legitimate default change updates
@@ -21,7 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CUDA_REL = "ggml/src/ggml-cuda/ggml-cuda.cu"
-LLAMA_REL = "src/llama-densex-env.cpp"
+LLAMA_REL = "engine/src/llama-densex-env.cpp"
 SNAPSHOT = ROOT / "scripts/densex_env_defaults.json"
 
 # field name in the struct -> source file (relative to the repo root)
@@ -33,16 +33,16 @@ SITES = {
     "DENSEX_MMQ_SLOTS": ("ggml/src/ggml-cuda/ggml-cuda.cu", "mmq_slots"),
     "DENSEX_MMVQ_MAX": ("ggml/src/ggml-cuda/ggml-cuda.cu", "mmvq_max"),
     "DENSEX_GRAPH_VERIFY": ("ggml/src/ggml-cuda/ggml-cuda.cu", "graph_verify"),
-    "DENSEX_GDN_DEFERRED": ("src/llama-densex-env.cpp", "gdn_deferred"),
-    "DENSEX_DRAFT_VOCAB_ORDER": ("src/llama-densex-env.cpp", "draft_vocab_order"),
-    "DENSEX_DRAFT_VOCAB": ("src/llama-densex-env.cpp", "draft_vocab"),
-    "DENSEX_KV_VMM": ("src/llama-densex-env.cpp", "kv_vmm"),
-    "DENSEX_KV_LAZY": ("src/llama-densex-env.cpp", "kv_lazy"),
-    "DENSEX_KV_LAZY_CELLS": ("src/llama-densex-env.cpp", "kv_lazy_cells"),
+    "DENSEX_GDN_DEFERRED": ("engine/src/llama-densex-env.cpp", "gdn_deferred"),
+    "DENSEX_DRAFT_VOCAB_ORDER": ("engine/src/llama-densex-env.cpp", "draft_vocab_order"),
+    "DENSEX_DRAFT_VOCAB": ("engine/src/llama-densex-env.cpp", "draft_vocab"),
+    "DENSEX_KV_VMM": ("engine/src/llama-densex-env.cpp", "kv_vmm"),
+    "DENSEX_KV_LAZY": ("engine/src/llama-densex-env.cpp", "kv_lazy"),
+    "DENSEX_KV_LAZY_CELLS": ("engine/src/llama-densex-env.cpp", "kv_lazy_cells"),
     "DENSEX_LOGITS_ARGMAX": ("tools/server/server-context.cpp", "__return__"),
-    "DENSEX_LATE_SYSTEM": ("common/chat.cpp", "late_system"),
+    "DENSEX_LATE_SYSTEM": ("engine/common/chat.cpp", "late_system"),
 }
-SCAN_DIRS = ("src", "ggml", "common", "tools")
+SCAN_DIRS = ("engine/src", "ggml", "engine/common", "tools")
 SCAN_SUFFIXES = {".c", ".cc", ".cpp", ".cu", ".cuh", ".h", ".hpp"}
 
 
@@ -122,7 +122,7 @@ def read_defaults(root=ROOT):
             "file": rel,
             "expr": " ".join(expr.split()),
         }
-    # every runtime DENSEX_* getenv in src/ggml/common/tools must be registered;
+    # every runtime DENSEX_* getenv in engine/src, ggml, engine/common, tools must be registered;
     # tests/ are app/test-only and intentionally excluded.
     found = set()
     for dirname in SCAN_DIRS:

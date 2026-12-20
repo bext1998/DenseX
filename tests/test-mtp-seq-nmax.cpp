@@ -14,8 +14,8 @@
 #include "gguf.h"
 #include "llama.h"
 
-#include "../src/llama-arch.h"
-#include "../src/llama-model-saver.h"
+#include "../engine/src/llama-arch.h"
+#include "../engine/src/llama-model-saver.h"
 
 #include <cstdint>
 #include <cstdio>

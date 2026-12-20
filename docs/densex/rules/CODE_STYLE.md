@@ -13,7 +13,7 @@
 - **共同原則**：
   - 簡短（1～2 行），只在需要的地方寫，說明「為什麼」。
   - DenseX 自己的改動，註解開頭標 `DenseX`。
-- **一般情況**：新寫的註解用正體中文。適用於 `src/`、`common/`、`tools/`、`tests/` 的 C/C++，以及 Python、PowerShell、CMake。中文註解可以用全形標點。
+- **一般情況**：新寫的註解用正體中文。適用於 `engine/src/`、`engine/common/`、`tools/`、`tests/` 的 C/C++，以及 Python、PowerShell、CMake。中文註解可以用全形標點。
 - **例外**：`ggml/` 整個目錄（含 CUDA 的 `.cu`／`.cuh`）的註解，維持簡單英文，而且只用 ASCII。
   - 理由：`.cu` 檔由 nvcc 交給 MSVC 編譯，這條路徑沒有設定 `/utf-8`。中文可能被當成 cp950 誤解碼，最壞的情況是吃掉下一行程式碼，而且編譯不會報錯。
   - `ggml/` 裡的標頭會被 `.cu` include，所以整個目錄一起列為例外。
@@ -74,4 +74,4 @@
   - 函式用 `snake_case`，命名採「最長共同前綴」；
   - C/C++ 檔名用 `kebab-case`；
   - enum 值全大寫，並以 enum 名稱為前綴。
-- llama.cpp 在 `common/jinja` 有自己的 Jinja 引擎，不是 Minja。這個 codebase 裡任何提到 Minja 的地方都是錯的。
+- llama.cpp 在 `engine/common/jinja` 有自己的 Jinja 引擎，不是 Minja。這個 codebase 裡任何提到 Minja 的地方都是錯的。
