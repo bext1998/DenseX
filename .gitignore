@@ -145,6 +145,10 @@ a.out.*
 AGENTS.local.md
 .pi/SYSTEM.md
 
+# Local agent and guard state
+/.alma/
+/veriguard.toml
+
 # DenseX bench（12-01 搬家）：結果與 GPU 鎖不進版本控制
 /bench/results/
 /bench/GPU_BUSY
