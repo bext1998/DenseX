@@ -37,8 +37,7 @@ DenseX 是給低 VRAM 顯示卡使用的家用稠密模型推論引擎。它從 
    - commit 訊息與 issue 是公開的，沿用英文。
    - 引用程式識別名稱、檔名、指令與英文文件的章節標題時，保留原文。
 10. **程式結構**：
-    - 精度和穩定度是門檻，性能是門檻內的目標。
-    - 程式碼要讓人和 agent 看得懂；以功能為單位解耦；錯誤一定要看得到，不准默默失敗。
+    - 精度和穩定度是門檻，性能是門檻內的目標；程式碼要讓人和 agent 看得懂；以功能為單位解耦；錯誤一定要看得到，不准默默失敗。
     - 細則見 `docs/densex/rules/CODE_STYLE.md`「程式結構」。
 11. **支援範圍是重大決策**：
     - DenseX 只支援稠密的 Qwen 3.8 系列（`qwen35`）與它的 draft 模型（`dflash`）。不支援的模型在轉檔時就明確拒絕（轉檔白名單），載入時也拒絕（`engine/src/llama-model.cpp` 的 factory），不讓使用者白做工。
@@ -47,7 +46,7 @@ DenseX 是給低 VRAM 顯示卡使用的家用稠密模型推論引擎。它從 
       2. 依基本規則 8 提出 2～3 個做法（含「不支援」），附利弊與前提，交給擁有者決定。
       3. 擁有者同意後，轉檔白名單、載入 factory、文件、測試在同一次改動裡一起更新，並跑完整驗證。
     - agent 不得自行放寬白名單或 factory，也不得從 git 歷史救回已刪除的架構。
-12. **公開 repo 只寫規格與技術理由**：程式碼、註解、`--help`、文件、commit 訊息不夾帶對話原話、決策歸屬或選項代號（「擁有者選 B」「owner decision」「Claude's call」）、agent 署名與日期，也不引用私有工作區檔名、暫存 worktree 名稱或內部待決策編號；commit 不加 `Claude-Session:` trailer。細則見 `docs/densex/rules/CODE_STYLE.md`「公開 repo 的內容」。
+12. **公開 repo 只寫規格與技術理由**：不夾帶對話原話、決策歸屬、agent 署名、日期或私有工作區資訊；細則見 `docs/densex/rules/CODE_STYLE.md`「公開 repo 的內容」。
 
 ## 規則目錄（需要時再讀）
 
@@ -59,8 +58,8 @@ DenseX 是給低 VRAM 顯示卡使用的家用稠密模型推論引擎。它從 
 | `README.md` | DenseX 是什麼、有哪些開關、怎麼建置（對外文件） |
 | `docs/densex/STRUCTURE.md` | 找資料夾用途、判斷某個目錄 DenseX 會不會改、開關與規則落在哪裡（對內文件，正體中文） |
 
-如果這份 checkout 放在擁有者的私人研究工作區裡，也要遵守工作區的規則：
-- `../../AGENTS.md`（入口）；
-- `../SPEC.md`（第 12 節：版本控制）；
-- `../NOTES.md`（實驗紀錄）；
-- `../MEMORY_AUDIT.md`。
+如果這份 checkout 放在擁有者的私人研究工作區裡，也要遵守工作區的規則（研究工作區以 `DENSEX_RESEARCH_ROOT` 為根）：
+- `AGENTS.md`（入口）；
+- `docs/densex/SPEC.md`（第 12 節：版本控制）；
+- `docs/densex/NOTES.md`（實驗紀錄）；
+- `docs/densex/MEMORY_AUDIT.md`。
