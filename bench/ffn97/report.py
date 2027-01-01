@@ -75,13 +75,18 @@ def placement(rows):
                 assumptions="Non-FFN, draft, KV and scratch use #109 planning values, not GPU measurements.")
 
 
-def read_runs(rows):
+RECHECK = {(2, 128, 1), (4, 128, 1), (68, 128, 0)}
+
+
+def read_runs(rows, recheck=False):
     runs = defaultdict(dict)
     for r in rows:
         g, n, rotate, arm, rep, sample = (int(r[k]) for k in
                                           ("groups", "tokens", "rotating", "arm", "pass", "sample"))
         require(g in GROUPS and n in WIDTHS and rotate in (0, 1) and arm in ARMS
                 and rep in (0, 1) and 0 <= sample < 30, "out of grid")
+        if recheck:
+            require((g, n, rotate) in RECHECK and arm in (0, -1, 2), "outside recheck")
         count = min(30, 3*(68//g))
         index = sample % count if rotate else 0
         require(int(r["layer"]) == (25, 38, 50)[index % 3] and int(r["first"]) == index//3*g,
@@ -94,7 +99,8 @@ def read_runs(rows):
         require(all(math.isfinite(v) and v >= 0 for v in row.values())
                 and row["total"] > 0 and row["nmse"] <= NMSE, "invalid measurement")
         series[rep, sample] = row
-    require(len(runs) == len(GROUPS)*len(WIDTHS)*2*len(ARMS)
+    expected = len(RECHECK)*3 if recheck else len(GROUPS)*len(WIDTHS)*2*len(ARMS)
+    require(len(runs) == expected
             and all(len(s) == 60 for s in runs.values()), "incomplete benchmark")
     return runs
 
@@ -142,14 +148,26 @@ def summarize(runs):
                    **{k+"_us": stats.median(v[k] for v in run.values()) for k in STAGES[:-1]})
 
 
+def check_published(rows):
+    # DenseX: regression check for the recorded run only, never a future performance gate.
+    expected = {(g, tile) for g in (2, 4, 8, 16, 24) for tile in (2, 4, 8)}
+    observed = [(r["groups"], r["arm"]) for r in rows if r["cpu_candidate"]]
+    require(len(observed) == 15 and set(observed) == expected, "published candidate mismatch")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("prefix")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--check-published", action="store_true")
+    mode.add_argument("--recheck128", action="store_true")
     args = ap.parse_args()
     with open(args.prefix+"-layout.csv", newline="") as f:
         plan = placement(csv.DictReader(f))
     with open(args.prefix+"-raw.csv", newline="") as f:
-        rows = list(summarize(read_runs(csv.DictReader(f))))
+        rows = list(summarize(read_runs(csv.DictReader(f), args.recheck128)))
+    if args.check_published:
+        check_published(rows)
     with open(args.prefix+"-summary.csv", "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=rows[0])
         writer.writeheader()

@@ -145,3 +145,60 @@ first feasible unit count. They do not establish a GPU performance win.
 |---:|---:|---:|---:|---:|
 | 12287.5 | 2135613440 | 14 / 1404477440 | 43 / 1373839360 | 1055 / 1242767360 |
 | 11775.5 | 2135613440 | 20 / 2024202240 | 57 / 1918361600 | 1504 / 1779425280 |
+
+## Rechecking the CPU decision
+
+The standalone build depends on the exact ggml revision above. In addition to
+the CPU traits and static libraries it includes the internal
+`ggml/src/ggml-common.h` via `/Iggml/src`. Revalidate the layouts of
+`block_iq3_xxs`, `block_iq3_s`, `block_q8_K`, 256-value boundaries, FP16 scale
+encoding, packed signs, `ksigns_iq2xs`, `iq3xxs_grid` and `iq3s_grid` when
+updating ggml. The independent scalar path and GGUF checks must still pass.
+
+All winning tiles are eligible. The following are **all 15** width-8 rotating
+candidates. Margin (µs) is the minimum excess gain over control variability
+across both rounds and both controls. Run
+`python -B bench/ffn97/report.py bench/results/ffn97/run1 --check-published`
+to verify this specific candidate set. This check is opt-in so future machines
+can report different or negative results.
+
+| Groups | Tile | Median µs | p95 µs | Speedup | Margin µs |
+|---:|---:|---:|---:|---:|---:|
+| 2 | 2 | 1876.450 | 1993.300 | 1.452 | 801.500 |
+| 2 | 4 | 1153.800 | 1198.800 | 2.362 | 1525.150 |
+| 2 | 8 | 885.500 | 951.000 | 3.078 | 1776.800 |
+| 4 | 2 | 3656.050 | 3850.800 | 1.419 | 1459.000 |
+| 4 | 4 | 2242.600 | 2318.600 | 2.313 | 2901.900 |
+| 4 | 8 | 1741.250 | 1864.600 | 2.980 | 3391.050 |
+| 8 | 2 | 7110.650 | 7521.200 | 1.427 | 2396.950 |
+| 8 | 4 | 4311.550 | 4436.200 | 2.353 | 5230.000 |
+| 8 | 8 | 3273.150 | 3499.700 | 3.099 | 6119.350 |
+| 16 | 2 | 14167.050 | 15153.500 | 1.257 | 894.300 |
+| 16 | 4 | 8514.200 | 8755.300 | 2.091 | 6719.950 |
+| 16 | 8 | 6386.500 | 6487.000 | 2.788 | 8839.250 |
+| 24 | 2 | 21134.650 | 22504.700 | 1.354 | 1787.400 |
+| 24 | 4 | 12798.650 | 13809.700 | 2.236 | 9626.250 |
+| 24 | 8 | 9578.650 | 10267.900 | 2.988 | 12870.250 |
+
+Width 13 is not a candidate gate. Tile 8 at four rotating groups was
+inconclusive (−1428.35 µs margin), as was the two-group hot case (−459.40 µs).
+No tile won at width 1. A concurrent model hash read overlapped early width-128
+sampling. All 28 tile-4 and tile-8 width-128 cases passed the variability gate.
+Tile 1 lost throughout. Repeat the three positive but inconclusive tile-2 cases
+and both controls in isolation, retaining the original run separately:
+
+```powershell
+pwsh -NoProfile -File bench/ffn97/run.ps1 -Model $model -Name recheck -Recheck128
+python -B bench/ffn97/report.py bench/results/ffn97/recheck --recheck128
+```
+
+The separate recheck collected 540 timed calls. All three passed in the
+recheck alone. This cannot identify the cause of the original variation.
+Neither run changes the width-8 candidate set. Recheck CSV SHA256
+`9269f55fa55d8c58b21a6b559e607af046ae3293852be7d912c43dc54fe3b919`.
+
+| Width 128, tile 2 | Original speedup | Original margin µs | Recheck speedup | Recheck margin µs |
+|---|---:|---:|---:|---:|
+| 2 rotating | 1.329 | −2493.85 | 1.355 | 4328.85 |
+| 4 rotating | 1.312 | −4075.70 | 1.188 | 5846.10 |
+| 68 hot | 1.046 | −10925.50 | 1.052 | 9635.50 |

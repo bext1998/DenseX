@@ -256,7 +256,7 @@ double error(const Vec & ref, const Vec & y) {
     return a/b;
 }
 
-void measure(const std::array<Layer,3> & data, int g, int n, std::ofstream & csv, bool smoke) {
+void measure(const std::array<Layer,3> & data, int g, int n, std::ofstream & csv, bool smoke, bool recheck) {
     Work job(n,g);
     int count = std::min(30,3*(blocks/g));
     size_t bytes = (data[0].gate.size()*2+data[0].down.size())/blocks*g;
@@ -267,9 +267,11 @@ void measure(const std::array<Layer,3> & data, int g, int n, std::ofstream & csv
         refs[i] = job.result;
     }
     for (int rotating : {1,0}) {
+        if (recheck && rotating != (g != 68)) continue;
         for (int pass = 0; pass < (smoke ? 1 : 2); ++pass) {
             for (int p = 0; p < 6; ++p) {
                 int arm = arms[pass ? 5-p : p];
+                if (recheck && arm > 0 && arm != 2) continue;
                 for (int s = -warmup; s < (smoke ? 1 : samples); ++s) {
                     int i = rotating ? (s+count)%count : 0;
                     auto costs = job.run(data[i%3],(i/3)*g,arm);
@@ -294,7 +296,8 @@ void measure(const std::array<Layer,3> & data, int g, int n, std::ofstream & csv
 
 int main(int argc, char ** argv) try {
     bool smoke = argc == 4 && std::string(argv[3]) == "--smoke";
-    check(argc == 3 || smoke, "usage: ffn97 model.gguf output-prefix [--smoke]");
+    bool recheck = argc == 4 && std::string(argv[3]) == "--recheck128";
+    check(argc == 3 || smoke || recheck, "usage: ffn97 model.gguf output-prefix [--smoke|--recheck128]");
     ggml_cpu_init();
     check(ggml_cpu_has_avx2(), "need AVX2 CPU build");
     omp_set_dynamic(0);
@@ -310,8 +313,11 @@ int main(int argc, char ** argv) try {
     std::ofstream csv(std::string(argv[2])+"-raw.csv");
     csv.exceptions(std::ios::badbit | std::ios::failbit);
     csv << "groups,tokens,rotating,pass,arm,sample,layer,first,bytes,set_bytes,nmse,qin,gate_up,swiglu,qhidden,down,total\n";
-    for (int n : widths) for (int g : groups)
-        if (!smoke || (n == 13 && g == 1)) measure(data,g,n,csv,smoke);
+    for (int n : widths) for (int g : groups) {
+        if (smoke && (n != 13 || g != 1)) continue;
+        if (recheck && (n != 128 || (g != 2 && g != 4 && g != 68))) continue;
+        measure(data,g,n,csv,smoke,recheck);
+    }
     return 0;
 } catch (const std::exception & e) {
     std::cerr << e.what() << '\n';

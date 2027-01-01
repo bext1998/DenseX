@@ -16,7 +16,7 @@ def raw():
                                        layer=(25, 38, 50)[i % 3], first=i//3*g,
                                        bytes=g*1566720, set_bytes=g*1566720*count,
                                        nmse=0, qin=1, gate_up=2, swiglu=1, qhidden=1, down=2,
-                                       total=8 if arm == 8 else 10, **{"pass": rep})
+                                       total=8 if arm in (2, 4, 8) else 10, **{"pass": rep})
 
 
 def layout():
@@ -34,10 +34,23 @@ class ReportTest(unittest.TestCase):
         rows = list(r.summarize(r.read_runs(raw())))
         self.assertEqual(len(rows), 336)
         wins = [v for v in rows if v["cpu_candidate"]]
-        self.assertEqual([v["groups"] for v in wins], [2, 4, 8, 16, 24])
+        r.check_published(rows)
+        self.assertEqual(len(wins), 15)
+        with self.assertRaisesRegex(ValueError, "candidate mismatch"):
+            r.check_published(wins[1:])
         for v in wins:
-            self.assertEqual((v["tokens"], v["cache"], v["arm"]), (8, "rotating", 8))
+            self.assertEqual((v["tokens"], v["cache"]), (8, "rotating"))
+            self.assertIn(v["arm"], (2, 4, 8))
             self.assertEqual((v["speedup"], v["paired_gain_us"]), (1.25, 2))
+
+    def test_recheck_is_separate(self):
+        rows = [x for x in raw() if (x["groups"], x["tokens"], x["rotating"]) in r.RECHECK
+                and x["arm"] in (0, -1, 2)]
+        self.assertEqual(len(r.read_runs(rows, recheck=True)), 9)
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            r.read_runs(rows)
+        with self.assertRaisesRegex(ValueError, "outside recheck"):
+            r.read_runs([next(raw())], recheck=True)
 
     def test_drift_and_round_reversal(self):
         def times(a, b):
